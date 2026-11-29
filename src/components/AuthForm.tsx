@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
@@ -16,26 +16,10 @@ import {
   Sparkles,
   UserPlus,
 } from "lucide-react";
+import { computePasswordStrength, detectEmailTypo } from "@/lib/auth-helpers";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function computePasswordStrength(password: string): {
-  score: number;
-  label: string;
-  barClass: string;
-} {
-  if (!password) return { score: 0, label: "", barClass: "bg-slate-200" };
-  let score = 0;
-  if (password.length >= 6) score += 1;
-  if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1;
-  if (/\d/.test(password)) score += 1;
-  if (/[^A-Za-z0-9]/.test(password) || password.length >= 10) score += 1;
-
-  if (score <= 1) return { score: 1, label: "Weak — use 6+ chars", barClass: "bg-rose-500" };
-  if (score === 2) return { score: 2, label: "Fair", barClass: "bg-amber-500" };
-  if (score === 3) return { score: 3, label: "Good", barClass: "bg-emerald-500" };
-  return { score: 4, label: "Strong", barClass: "bg-emerald-600" };
-}
+const emptySubscribe = () => () => {};
 
 function getSafeNextPath(): string {
   if (typeof window === "undefined") return "/dashboard";
@@ -68,6 +52,16 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const emailInputId = `${uid}-email`;
   const passwordInputId = `${uid}-password`;
 
+  const searchStr = useSyncExternalStore(
+    emptySubscribe,
+    () => window.location.search,
+    () => "",
+  );
+  const passwordWasReset = useMemo(
+    () => new URLSearchParams(searchStr).get("reset") === "1",
+    [searchStr],
+  );
+
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -83,6 +77,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     () => email.trim().toLowerCase().endsWith("@gmail.com"),
     [email],
   );
+  const emailSuggestion = useMemo(() => detectEmailTypo(email), [email]);
   const passwordStrength = useMemo(
     () => computePasswordStrength(password),
     [password],
@@ -210,7 +205,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       const res = await fetch("/api/auth/demo", { method: "POST" });
       const json = await readJsonSafe(res);
       if (!res.ok) {
-        setError(json.error ?? "Unable to sign into demo workspace.");
+        setError(json.error ?? "Unable to sign into demo account.");
         return;
       }
       setPassword("");
@@ -224,6 +219,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       setDemoLoading(false);
     }
   }
+
+  const forgotHref = email.trim()
+    ? `/forgot-password?email=${encodeURIComponent(email.trim())}`
+    : "/forgot-password";
 
   return (
     <motion.div
@@ -276,6 +275,13 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             Create Account
           </Link>
         </div>
+
+        {mode === "login" && passwordWasReset && !error && (
+          <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            Password updated! Sign in with your new password.
+          </div>
+        )}
 
         <AnimatePresence mode="wait">
           {error && (
@@ -366,7 +372,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               >
                 Gmail or email address
               </label>
-              {isEmailValid && (
+              {isEmailValid && !emailSuggestion && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   {isGmail ? "Valid Gmail" : "Valid email"}
@@ -387,21 +393,48 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
+
+            {emailSuggestion && (
+              <div className="mt-1.5 flex items-center justify-between rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800 border border-amber-200/80">
+                <span>
+                  Did you mean <strong>{emailSuggestion}</strong>?
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEmail(emailSuggestion)}
+                  className="font-bold text-amber-900 underline underline-offset-2 hover:text-emerald-700"
+                >
+                  Fix typo
+                </button>
+              </div>
+            )}
           </div>
 
           <div>
-            <label
-              htmlFor={passwordInputId}
-              className="block text-sm font-medium text-slate-700"
-            >
-              Password
-            </label>
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor={passwordInputId}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Password
+              </label>
+              {mode === "login" && (
+                <Link
+                  href={forgotHref}
+                  className="text-xs font-semibold text-emerald-700 transition hover:text-emerald-800 hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              )}
+            </div>
             <div className="relative mt-1.5">
               <input
                 id={passwordInputId}
                 name="password"
                 type={showPassword ? "text" : "password"}
-                autoComplete={mode === "register" ? "new-password" : "current-password"}
+                autoComplete={
+                  mode === "register" ? "new-password" : "current-password"
+                }
                 required
                 minLength={mode === "register" ? 6 : 1}
                 value={password}
@@ -484,8 +517,8 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             <Sparkles className="h-4 w-4" />
           )}
           {demoLoading
-            ? "Loading INR Demo Workspace..."
-            : "Try 1-Click Demo Workspace (INR)"}
+            ? "Signing in to Demo..."
+            : "Continue with Demo Account"}
         </button>
 
         <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">

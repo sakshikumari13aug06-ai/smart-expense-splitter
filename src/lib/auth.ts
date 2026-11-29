@@ -1,5 +1,5 @@
 import "server-only";
-import { cookies, headers } from "next/headers";
+import { cookies } from "next/headers";
 import { prisma } from "./prisma";
 import {
   createSessionToken,
@@ -17,21 +17,12 @@ export interface SessionUser {
   name: string;
 }
 
-async function shouldUseSecureCookie(): Promise<boolean> {
-  if (process.env.COOKIE_SECURE === "true") return true;
-  if (process.env.COOKIE_SECURE === "false") return false;
-  const h = await headers();
-  const proto = h.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  if (proto) return proto === "https";
-  return false;
-}
-
 export async function setSessionCookie(token: string): Promise<void> {
-  const [store, secure] = await Promise.all([cookies(), shouldUseSecureCookie()]);
+  const store = await cookies();
   store.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure,
+    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: SESSION_TTL_SECONDS,
   });

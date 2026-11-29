@@ -8,9 +8,10 @@ export async function POST(request: Request) {
   try {
     const body = await parseJsonBody(request);
     const data = registerSchema.parse(body);
+    const normalizedEmail = data.email.trim().toLowerCase();
 
     const existing = await prisma.user.findUnique({
-      where: { email: data.email },
+      where: { email: normalizedEmail },
       select: { id: true },
     });
     if (existing) {
@@ -21,14 +22,26 @@ export async function POST(request: Request) {
     }
 
     const passwordHash = await hashPassword(data.password);
-    const user = await prisma.user.create({
-      data: {
-        name: data.name,
-        email: data.email,
-        passwordHash,
-      },
-      select: { id: true, email: true, name: true },
-    });
+
+    let user: { id: string; email: string; name: string };
+    try {
+      user = await prisma.user.create({
+        data: {
+          name: data.name.trim(),
+          email: normalizedEmail,
+          passwordHash,
+        },
+        select: { id: true, email: true, name: true },
+      });
+    } catch (createErr) {
+      if ((createErr as { code?: string })?.code === "P2002") {
+        return NextResponse.json(
+          { error: "An account with this email already exists." },
+          { status: 409 },
+        );
+      }
+      throw createErr;
+    }
 
     const token = await createSessionToken(user);
     await setSessionCookie(token);

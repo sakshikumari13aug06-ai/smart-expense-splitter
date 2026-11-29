@@ -18,6 +18,24 @@ export const loginSchema = z.object({
   password: z.string().min(1, "Password is required").max(128),
 });
 
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+});
+
+export const resetPasswordSchema = z
+  .object({
+    token: z.string().trim().min(16, "Invalid or missing reset token."),
+    password: z
+      .string()
+      .min(6, "Password must be at least 6 characters")
+      .max(128),
+    confirmPassword: z.string().min(1, "Please confirm your new password"),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Passwords do not match.",
+    path: ["confirmPassword"],
+  });
+
 export const createGroupSchema = z.object({
   name: z.string().trim().min(2, "Group name must be at least 2 characters").max(80),
   description: z.string().trim().max(240).optional().nullable(),

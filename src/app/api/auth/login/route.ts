@@ -8,9 +8,10 @@ export async function POST(request: Request) {
   try {
     const body = await parseJsonBody(request);
     const data = loginSchema.parse(body);
+    const normalizedEmail = data.email.trim().toLowerCase();
 
     const user = await prisma.user.findUnique({
-      where: { email: data.email },
+      where: { email: normalizedEmail },
       select: { id: true, email: true, name: true, passwordHash: true },
     });
 
@@ -24,7 +25,8 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!(await verifyPassword(data.password, user.passwordHash))) {
+    const passwordMatches = await verifyPassword(data.password, user.passwordHash);
+    if (!passwordMatches) {
       return NextResponse.json(
         {
           error: "Incorrect password. Please double-check and try again.",
