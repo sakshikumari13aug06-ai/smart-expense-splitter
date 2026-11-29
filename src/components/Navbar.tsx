@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LayoutDashboard, LogOut, Scale } from "lucide-react";
+import { DeviceAccessButton } from "./DeviceAccessModal";
 
 export interface NavbarUser {
   id: string;
@@ -39,9 +40,6 @@ export function Navbar({ user }: { user: NavbarUser | null }) {
             </div>
             <div className="leading-tight">
               <span className="text-base font-bold tracking-tight">SettleFlow</span>
-              <span className="hidden sm:block text-[11px] font-medium text-slate-500">
-                Smart Expense Ledger · INR &amp; Multi-Currency
-              </span>
             </div>
           </Link>
 
@@ -58,7 +56,8 @@ export function Navbar({ user }: { user: NavbarUser | null }) {
           )}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <DeviceAccessButton />
           {user ? (
             <>
               <div className="hidden sm:flex flex-col items-end text-right">

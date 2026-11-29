@@ -361,7 +361,7 @@ export function AuthForm({ mode: initialMode }: { mode: "login" | "register" }) 
 
         <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
           <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-          <span>Salted scrypt hashing · HttpOnly HMAC-SHA256 sessions</span>
+          <span>Encrypted private workspace</span>
         </div>
       </div>
     </motion.div>

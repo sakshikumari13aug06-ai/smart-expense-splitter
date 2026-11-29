@@ -1,12 +1,9 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { ArrowRight, Mail } from "lucide-react";
+import { AppShowcaseAnimation } from "@/components/AppShowcaseAnimation";
 import { DemoQuickLaunchButton } from "@/components/DemoQuickLaunchButton";
-import {
-  FeaturedHeroCopy,
-  FeaturedShowcaseSections,
-} from "@/components/FeaturedLanding";
-import { LandingAlgorithmDemo } from "@/components/LandingAlgorithmDemo";
+import { FeaturedHeroCopy } from "@/components/FeaturedLanding";
 import { Navbar } from "@/components/Navbar";
 import { getSessionUser } from "@/lib/auth";
 
@@ -19,12 +16,12 @@ async function HeroActions() {
   const user = await getSessionUser();
   if (user) {
     return (
-      <div className="mt-7 flex flex-wrap items-center gap-3">
+      <div className="mt-8 flex flex-wrap items-center gap-3">
         <Link
           href="/dashboard"
           className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
         >
-          Open Your Dashboard
+          Open Dashboard
           <ArrowRight className="h-4 w-4" />
         </Link>
       </div>
@@ -32,13 +29,13 @@ async function HeroActions() {
   }
 
   return (
-    <div className="mt-7 flex flex-wrap items-center gap-3">
+    <div className="mt-8 flex flex-wrap items-center gap-3">
       <Link
         href="/register"
         className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-md shadow-slate-900/10 transition hover:bg-slate-800 active:scale-[0.99]"
       >
         <Mail className="h-4 w-4 text-emerald-400" />
-        Sign up with Gmail
+        Get Started with Gmail
         <ArrowRight className="h-4 w-4" />
       </Link>
       <DemoQuickLaunchButton />
@@ -59,22 +56,24 @@ export default function HomePage() {
         <DynamicNavbar />
       </Suspense>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-12 sm:px-6 sm:py-16 lg:px-8">
-        <FeaturedHeroCopy>
-          <Suspense
-            fallback={
-              <div className="mt-7 h-12 w-72 animate-pulse rounded-xl bg-slate-200" />
-            }
-          >
-            <HeroActions />
-          </Suspense>
-        </FeaturedHeroCopy>
+      <main className="mx-auto flex w-full max-w-7xl flex-1 items-center px-4 py-12 sm:px-6 lg:px-8">
+        <div className="grid w-full items-center gap-12 lg:grid-cols-12 lg:gap-10">
+          <div className="lg:col-span-6">
+            <FeaturedHeroCopy>
+              <Suspense
+                fallback={
+                  <div className="mt-8 h-12 w-72 animate-pulse rounded-xl bg-slate-200" />
+                }
+              >
+                <HeroActions />
+              </Suspense>
+            </FeaturedHeroCopy>
+          </div>
 
-        <div className="mt-10">
-          <LandingAlgorithmDemo />
+          <div className="lg:col-span-6">
+            <AppShowcaseAnimation />
+          </div>
         </div>
-
-        <FeaturedShowcaseSections />
       </main>
     </div>
   );
