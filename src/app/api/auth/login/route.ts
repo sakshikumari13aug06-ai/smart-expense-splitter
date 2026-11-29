@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createSessionToken, setSessionCookie, verifyPassword } from "@/lib/auth";
+import { createUserSession, verifyPassword } from "@/lib/auth";
 import { handleApiError, parseJsonBody } from "@/lib/http";
 import { prisma } from "@/lib/prisma";
 import { loginSchema } from "@/lib/validation";
@@ -37,8 +37,7 @@ export async function POST(request: Request) {
     }
 
     const sessionUser = { id: user.id, email: user.email, name: user.name };
-    const token = await createSessionToken(sessionUser);
-    await setSessionCookie(token);
+    await createUserSession(user.id);
 
     return NextResponse.json({ user: sessionUser });
   } catch (error) {

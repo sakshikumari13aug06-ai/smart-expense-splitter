@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AuthError } from "./auth";
 import { DomainError } from "./groups";
-import { SessionConfigError } from "./session-token";
 
 export async function parseJsonBody(request: Request): Promise<unknown> {
   try {
@@ -18,9 +17,6 @@ export function handleApiError(error: unknown): NextResponse {
   }
   if (error instanceof DomainError) {
     return NextResponse.json({ error: error.message }, { status: error.status });
-  }
-  if (error instanceof SessionConfigError) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
   }
   if (error instanceof ZodError) {
     const firstIssue = error.issues[0];

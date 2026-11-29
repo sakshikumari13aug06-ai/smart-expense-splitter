@@ -60,6 +60,9 @@ export async function POST(request: Request) {
           usedAt: null,
         },
       }),
+      prisma.userSession.deleteMany({
+        where: { userId: record.userId },
+      }),
     ]);
 
     return NextResponse.json({ ok: true });

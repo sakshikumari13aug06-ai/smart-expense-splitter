@@ -83,7 +83,21 @@ const shouldPush =
 if (shouldPush) {
   try {
     console.log("[prepare-prisma] Syncing database tables via prisma db push...");
-    runPrisma(["db", "push", `--schema=${schemaPath}`, "--skip-generate"]);
+    const pushDatabaseUrl = isPostgres
+      ? process.env.DATABASE_URL_UNPOOLED ||
+        process.env.POSTGRES_URL_NON_POOLING ||
+        envForPrisma.DATABASE_URL
+      : envForPrisma.DATABASE_URL;
+    execFileSync(
+      prismaBin,
+      ["db", "push", `--schema=${schemaPath}`, "--skip-generate"],
+      {
+        cwd: ROOT,
+        env: { ...envForPrisma, DATABASE_URL: pushDatabaseUrl },
+        stdio: "inherit",
+        shell: process.platform === "win32",
+      },
+    );
   } catch (err) {
     console.warn(
       "[prepare-prisma] Warning: prisma db push failed during build:",

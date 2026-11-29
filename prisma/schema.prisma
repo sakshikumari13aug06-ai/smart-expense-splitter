@@ -16,6 +16,7 @@ model User {
   createdGroups       Group[]              @relation("GroupCreator")
   createdExpenses     Expense[]            @relation("ExpenseCreator")
   settlements         Settlement[]         @relation("SettlementCreator")
+  sessions            UserSession[]
   passwordResetTokens PasswordResetToken[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
@@ -105,6 +106,18 @@ model Settlement {
   createdBy       User        @relation("SettlementCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
 
   @@index([groupId, settledAt])
+}
+
+model UserSession {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model PasswordResetToken {
