@@ -1,0 +1,914 @@
+import "server-only";
+import crypto from "node:crypto";
+import { prisma } from "./prisma";
+import {
+  analyzeGroupLedger,
+  computeEqualShares,
+  computeExactShares,
+  computePercentShares,
+  formatCentsPlain,
+  parseCurrencyToCents,
+  parsePositiveCurrencyToCents,
+  type LedgerAnalysis,
+} from "./accounting";
+import type { GroupExportData } from "./export";
+
+export class DomainError extends Error {
+  status: number;
+  constructor(message: string, status: number = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function generateInviteToken(): string {
+  return crypto.randomBytes(6).toString("base64url");
+}
+
+export async function requireGroupMembership(groupId: string, userId: string) {
+  const membership = await prisma.groupMember.findFirst({
+    where: { groupId, userId },
+    include: {
+      group: true,
+    },
+  });
+  if (!membership) {
+    throw new DomainError("Group not found or access denied.", 404);
+  }
+  return membership;
+}
+
+export interface GroupSummaryCard {
+  id: string;
+  name: string;
+  description: string | null;
+  currency: string;
+  inviteToken: string;
+  memberCount: number;
+  expenseCount: number;
+  totalExpenseCents: number;
+  myNetCents: number;
+  simplifiedTransactionCount: number;
+  myRole: string;
+  updatedAt: string;
+}
+
+export async function getUserGroupsOverview(userId: string): Promise<{
+  groups: GroupSummaryCard[];
+  totalOwedToMeCentsByCurrency: Record<string, number>;
+  totalIOweCentsByCurrency: Record<string, number>;
+}> {
+  const memberships = await prisma.groupMember.findMany({
+    where: { userId },
+    include: {
+      group: {
+        include: {
+          members: {
+            select: { id: true, displayName: true, role: true },
+          },
+          expenses: {
+            include: {
+              shares: {
+                select: { memberId: true, owedCents: true, basisPoints: true },
+              },
+            },
+          },
+          settlements: true,
+        },
+      },
+    },
+    orderBy: { group: { updatedAt: "desc" } },
+  });
+
+  const totalOwedToMeCentsByCurrency: Record<string, number> = {};
+  const totalIOweCentsByCurrency: Record<string, number> = {};
+
+  const groups: GroupSummaryCard[] = memberships.map((membership) => {
+    const g = membership.group;
+    const analysis = analyzeGroupLedger(g.members, g.expenses, g.settlements);
+    const myBalance = analysis.memberBalances.find(
+      (b) => b.memberId === membership.id,
+    );
+    const myNetCents = myBalance?.netCents ?? 0;
+
+    if (myNetCents > 0) {
+      totalOwedToMeCentsByCurrency[g.currency] =
+        (totalOwedToMeCentsByCurrency[g.currency] ?? 0) + myNetCents;
+    } else if (myNetCents < 0) {
+      totalIOweCentsByCurrency[g.currency] =
+        (totalIOweCentsByCurrency[g.currency] ?? 0) + -myNetCents;
+    }
+
+    return {
+      id: g.id,
+      name: g.name,
+      description: g.description,
+      currency: g.currency,
+      inviteToken: g.inviteToken,
+      memberCount: g.members.length,
+      expenseCount: g.expenses.length,
+      totalExpenseCents: analysis.totalExpenseCents,
+      myNetCents,
+      simplifiedTransactionCount: analysis.simplifiedTransactionCount,
+      myRole: membership.role,
+      updatedAt: g.updatedAt.toISOString(),
+    };
+  });
+
+  return {
+    groups,
+    totalOwedToMeCentsByCurrency,
+    totalIOweCentsByCurrency,
+  };
+}
+
+export interface GroupWorkspaceData {
+  group: {
+    id: string;
+    name: string;
+    description: string | null;
+    currency: string;
+    inviteToken: string;
+    createdAt: string;
+  };
+  currentMember: {
+    id: string;
+    displayName: string;
+    role: string;
+  };
+  members: {
+    id: string;
+    displayName: string;
+    email: string | null;
+    role: string;
+    isLinkedUser: boolean;
+    joinedAt: string;
+  }[];
+  expenses: {
+    id: string;
+    description: string;
+    category: string;
+    amountCents: number;
+    splitType: string;
+    paidByMemberId: string;
+    paidByName: string;
+    createdByUserId: string;
+    incurredAt: string;
+    canEdit: boolean;
+    shares: {
+      memberId: string;
+      memberName: string;
+      owedCents: number;
+      basisPoints: number | null;
+    }[];
+  }[];
+  settlements: {
+    id: string;
+    fromMemberId: string;
+    fromName: string;
+    toMemberId: string;
+    toName: string;
+    amountCents: number;
+    note: string | null;
+    settledAt: string;
+    canDelete: boolean;
+  }[];
+  analysis: LedgerAnalysis;
+}
+
+export async function getGroupWorkspaceData(
+  groupId: string,
+  userId: string,
+): Promise<GroupWorkspaceData> {
+  const membership = await requireGroupMembership(groupId, userId);
+
+  const group = await prisma.group.findUnique({
+    where: { id: groupId },
+    include: {
+      members: {
+        orderBy: [{ role: "desc" }, { joinedAt: "asc" }],
+      },
+      expenses: {
+        orderBy: [{ incurredAt: "desc" }, { createdAt: "desc" }],
+        include: {
+          paidBy: { select: { id: true, displayName: true } },
+          shares: {
+            include: {
+              member: { select: { id: true, displayName: true } },
+            },
+          },
+        },
+      },
+      settlements: {
+        orderBy: [{ settledAt: "desc" }, { createdAt: "desc" }],
+        include: {
+          fromMember: { select: { id: true, displayName: true } },
+          toMember: { select: { id: true, displayName: true } },
+        },
+      },
+    },
+  });
+
+  if (!group) {
+    throw new DomainError("Group not found.", 404);
+  }
+
+  const analysis = analyzeGroupLedger(
+    group.members,
+    group.expenses,
+    group.settlements,
+  );
+
+  const isOwner = membership.role === "OWNER";
+
+  return {
+    group: {
+      id: group.id,
+      name: group.name,
+      description: group.description,
+      currency: group.currency,
+      inviteToken: group.inviteToken,
+      createdAt: group.createdAt.toISOString(),
+    },
+    currentMember: {
+      id: membership.id,
+      displayName: membership.displayName,
+      role: membership.role,
+    },
+    members: group.members.map((m) => ({
+      id: m.id,
+      displayName: m.displayName,
+      email: m.email,
+      role: m.role,
+      isLinkedUser: m.userId !== null,
+      joinedAt: m.joinedAt.toISOString(),
+    })),
+    expenses: group.expenses.map((e) => ({
+      id: e.id,
+      description: e.description,
+      category: e.category,
+      amountCents: e.amountCents,
+      splitType: e.splitType,
+      paidByMemberId: e.paidByMemberId,
+      paidByName: e.paidBy.displayName,
+      createdByUserId: e.createdByUserId,
+      incurredAt: e.incurredAt.toISOString(),
+      canEdit:
+        isOwner ||
+        e.createdByUserId === userId ||
+        e.paidByMemberId === membership.id,
+      shares: e.shares.map((s) => ({
+        memberId: s.memberId,
+        memberName: s.member.displayName,
+        owedCents: s.owedCents,
+        basisPoints: s.basisPoints,
+      })),
+    })),
+    settlements: group.settlements.map((s) => ({
+      id: s.id,
+      fromMemberId: s.fromMemberId,
+      fromName: s.fromMember.displayName,
+      toMemberId: s.toMemberId,
+      toName: s.toMember.displayName,
+      amountCents: s.amountCents,
+      note: s.note,
+      settledAt: s.settledAt.toISOString(),
+      canDelete:
+        isOwner ||
+        s.createdByUserId === userId ||
+        s.fromMemberId === membership.id ||
+        s.toMemberId === membership.id,
+    })),
+    analysis,
+  };
+}
+
+export async function createGroupForUser(
+  user: { id: string; name: string; email: string },
+  input: {
+    name: string;
+    description?: string | null;
+    currency: string;
+    initialMembers?: { displayName: string; email?: string }[];
+  },
+) {
+  return prisma.$transaction(async (tx) => {
+    const group = await tx.group.create({
+      data: {
+        name: input.name,
+        description: input.description ?? null,
+        currency: input.currency,
+        inviteToken: generateInviteToken(),
+        createdById: user.id,
+      },
+    });
+
+    await tx.groupMember.create({
+      data: {
+        groupId: group.id,
+        userId: user.id,
+        displayName: user.name,
+        email: user.email.toLowerCase(),
+        role: "OWNER",
+      },
+    });
+
+    if (input.initialMembers && input.initialMembers.length > 0) {
+      for (const member of input.initialMembers) {
+        const cleanEmail = member.email?.trim().toLowerCase() || null;
+        if (cleanEmail && cleanEmail === user.email.toLowerCase()) {
+          continue;
+        }
+        const matchedUser = cleanEmail
+          ? await tx.user.findUnique({
+              where: { email: cleanEmail },
+              select: { id: true },
+            })
+          : null;
+
+        await tx.groupMember.create({
+          data: {
+            groupId: group.id,
+            userId: matchedUser?.id ?? null,
+            displayName: member.displayName,
+            email: cleanEmail,
+            role: "MEMBER",
+          },
+        });
+      }
+    }
+
+    return group;
+  });
+}
+
+export async function updateGroupSettings(
+  groupId: string,
+  userId: string,
+  input: {
+    name?: string;
+    description?: string | null;
+    currency?: string;
+    regenerateInvite?: boolean;
+  },
+) {
+  const membership = await requireGroupMembership(groupId, userId);
+  if (membership.role !== "OWNER") {
+    throw new DomainError("Only group owners can update group settings.", 403);
+  }
+
+  return prisma.group.update({
+    where: { id: groupId },
+    data: {
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.description !== undefined
+        ? { description: input.description }
+        : {}),
+      ...(input.currency !== undefined ? { currency: input.currency } : {}),
+      ...(input.regenerateInvite ? { inviteToken: generateInviteToken() } : {}),
+    },
+  });
+}
+
+export async function deleteGroup(groupId: string, userId: string) {
+  const membership = await requireGroupMembership(groupId, userId);
+  if (membership.role !== "OWNER") {
+    throw new DomainError("Only group owners can delete a group.", 403);
+  }
+  await prisma.group.delete({ where: { id: groupId } });
+}
+
+export async function addMemberToGroup(
+  groupId: string,
+  userId: string,
+  input: { displayName: string; email?: string },
+) {
+  await requireGroupMembership(groupId, userId);
+  const cleanEmail = input.email?.trim().toLowerCase() || null;
+
+  if (cleanEmail) {
+    const existingByEmail = await prisma.groupMember.findFirst({
+      where: { groupId, email: cleanEmail },
+    });
+    if (existingByEmail) {
+      throw new DomainError("A member with that email already exists in this group.", 409);
+    }
+  }
+
+  const matchedUser = cleanEmail
+    ? await prisma.user.findUnique({
+        where: { email: cleanEmail },
+        select: { id: true },
+      })
+    : null;
+
+  if (matchedUser) {
+    const existingByUser = await prisma.groupMember.findFirst({
+      where: { groupId, userId: matchedUser.id },
+    });
+    if (existingByUser) {
+      throw new DomainError("This user is already a member of the group.", 409);
+    }
+  }
+
+  return prisma.groupMember.create({
+    data: {
+      groupId,
+      userId: matchedUser?.id ?? null,
+      displayName: input.displayName,
+      email: cleanEmail,
+      role: "MEMBER",
+    },
+  });
+}
+
+export async function removeMemberFromGroup(
+  groupId: string,
+  memberId: string,
+  userId: string,
+) {
+  const actor = await requireGroupMembership(groupId, userId);
+  if (actor.role !== "OWNER" && actor.id !== memberId) {
+    throw new DomainError("Only group owners can remove other members.", 403);
+  }
+
+  const target = await prisma.groupMember.findFirst({
+    where: { id: memberId, groupId },
+  });
+  if (!target) {
+    throw new DomainError("Member not found in this group.", 404);
+  }
+
+  if (target.role === "OWNER") {
+    const ownerCount = await prisma.groupMember.count({
+      where: { groupId, role: "OWNER" },
+    });
+    if (ownerCount <= 1) {
+      throw new DomainError("Cannot remove the sole group owner.", 400);
+    }
+  }
+
+  const [paidCount, shareCount, settlementCount] = await Promise.all([
+    prisma.expense.count({ where: { paidByMemberId: memberId } }),
+    prisma.expenseShare.count({ where: { memberId } }),
+    prisma.settlement.count({
+      where: { OR: [{ fromMemberId: memberId }, { toMemberId: memberId }] },
+    }),
+  ]);
+
+  if (paidCount > 0 || shareCount > 0 || settlementCount > 0) {
+    throw new DomainError(
+      "Cannot remove a member with existing expenses or settlements.",
+      400,
+    );
+  }
+
+  await prisma.groupMember.delete({ where: { id: memberId } });
+}
+
+export async function getInvitePreview(inviteToken: string) {
+  const group = await prisma.group.findUnique({
+    where: { inviteToken },
+    include: {
+      members: {
+        select: {
+          id: true,
+          displayName: true,
+          email: true,
+          userId: true,
+          role: true,
+        },
+        orderBy: { joinedAt: "asc" },
+      },
+      _count: {
+        select: { expenses: true },
+      },
+    },
+  });
+  if (!group) return null;
+
+  return {
+    groupId: group.id,
+    name: group.name,
+    description: group.description,
+    currency: group.currency,
+    memberCount: group.members.length,
+    expenseCount: group._count.expenses,
+    unclaimedMembers: group.members
+      .filter((m) => m.userId === null)
+      .map((m) => ({ id: m.id, displayName: m.displayName })),
+  };
+}
+
+export async function joinGroupByInvite(
+  user: { id: string; name: string; email: string },
+  inviteToken: string,
+  claimMemberId?: string,
+) {
+  const group = await prisma.group.findUnique({
+    where: { inviteToken },
+    include: { members: true },
+  });
+  if (!group) {
+    throw new DomainError("Invalid or expired invite link.", 404);
+  }
+
+  const already = group.members.find((m) => m.userId === user.id);
+  if (already) {
+    return { groupId: group.id, alreadyMember: true };
+  }
+
+  const cleanEmail = user.email.toLowerCase();
+  const claimTarget = claimMemberId
+    ? group.members.find((m) => m.id === claimMemberId && m.userId === null)
+    : group.members.find(
+        (m) => m.userId === null && m.email?.toLowerCase() === cleanEmail,
+      );
+
+  if (claimMemberId && !claimTarget) {
+    throw new DomainError("Selected member slot is unavailable or already claimed.", 400);
+  }
+
+  if (claimTarget) {
+    await prisma.groupMember.update({
+      where: { id: claimTarget.id },
+      data: {
+        userId: user.id,
+        email: cleanEmail,
+      },
+    });
+  } else {
+    await prisma.groupMember.create({
+      data: {
+        groupId: group.id,
+        userId: user.id,
+        displayName: user.name,
+        email: cleanEmail,
+        role: "MEMBER",
+      },
+    });
+  }
+
+  return { groupId: group.id, alreadyMember: false };
+}
+
+interface ParsedExpenseInput {
+  description: string;
+  category: string;
+  amount: string;
+  paidByMemberId: string;
+  splitType: "EQUAL" | "EXACT" | "PERCENT";
+  incurredAt?: string;
+  participantIds?: string[];
+  exactShares?: { memberId: string; amount: string }[];
+  percentShares?: { memberId: string; percent: number }[];
+}
+
+function buildValidatedShares(
+  validMemberIds: Set<string>,
+  input: ParsedExpenseInput,
+): {
+  amountCents: number;
+  shares: { memberId: string; owedCents: number; basisPoints?: number | null }[];
+} {
+  if (!validMemberIds.has(input.paidByMemberId)) {
+    throw new DomainError("Selected payer is not a member of this group.", 400);
+  }
+
+  let amountCents: number;
+  try {
+    amountCents = parsePositiveCurrencyToCents(input.amount);
+  } catch (err) {
+    throw new DomainError((err as Error).message, 400);
+  }
+
+  if (input.splitType === "EQUAL") {
+    const ids = input.participantIds ?? [];
+    for (const id of ids) {
+      if (!validMemberIds.has(id)) {
+        throw new DomainError("Invalid participant in split.", 400);
+      }
+    }
+    try {
+      const shares = computeEqualShares(amountCents, ids);
+      return { amountCents, shares };
+    } catch (err) {
+      throw new DomainError((err as Error).message, 400);
+    }
+  }
+
+  if (input.splitType === "EXACT") {
+    const entries = input.exactShares ?? [];
+    const parsedEntries = entries.map((entry) => {
+      if (!validMemberIds.has(entry.memberId)) {
+        throw new DomainError("Invalid participant in exact split.", 400);
+      }
+      try {
+        return {
+          memberId: entry.memberId,
+          owedCents: parseCurrencyToCents(entry.amount || "0"),
+        };
+      } catch (err) {
+        throw new DomainError((err as Error).message, 400);
+      }
+    });
+    try {
+      const shares = computeExactShares(amountCents, parsedEntries);
+      return { amountCents, shares };
+    } catch (err) {
+      throw new DomainError((err as Error).message, 400);
+    }
+  }
+
+  // PERCENT
+  const entries = input.percentShares ?? [];
+  const bpsEntries = entries.map((entry) => {
+    if (!validMemberIds.has(entry.memberId)) {
+      throw new DomainError("Invalid participant in percentage split.", 400);
+    }
+    return {
+      memberId: entry.memberId,
+      basisPoints: Math.round(entry.percent * 100),
+    };
+  });
+
+  try {
+    const shares = computePercentShares(amountCents, bpsEntries);
+    return { amountCents, shares };
+  } catch (err) {
+    throw new DomainError((err as Error).message, 400);
+  }
+}
+
+export async function createExpenseInGroup(
+  groupId: string,
+  userId: string,
+  input: ParsedExpenseInput,
+) {
+  await requireGroupMembership(groupId, userId);
+  const members = await prisma.groupMember.findMany({
+    where: { groupId },
+    select: { id: true },
+  });
+  const validMemberIds = new Set(members.map((m) => m.id));
+  const { amountCents, shares } = buildValidatedShares(validMemberIds, input);
+
+  const incurredDate = input.incurredAt ? new Date(input.incurredAt) : new Date();
+  if (Number.isNaN(incurredDate.getTime())) {
+    throw new DomainError("Invalid expense date.", 400);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const expense = await tx.expense.create({
+      data: {
+        groupId,
+        paidByMemberId: input.paidByMemberId,
+        createdByUserId: userId,
+        description: input.description,
+        category: input.category,
+        amountCents,
+        splitType: input.splitType,
+        incurredAt: incurredDate,
+        shares: {
+          create: shares.map((s) => ({
+            memberId: s.memberId,
+            owedCents: s.owedCents,
+            basisPoints: s.basisPoints ?? null,
+          })),
+        },
+      },
+      include: { shares: true },
+    });
+
+    await tx.group.update({
+      where: { id: groupId },
+      data: { updatedAt: new Date() },
+    });
+
+    return expense;
+  });
+}
+
+export async function updateExpenseInGroup(
+  groupId: string,
+  expenseId: string,
+  userId: string,
+  input: ParsedExpenseInput,
+) {
+  const actor = await requireGroupMembership(groupId, userId);
+  const existing = await prisma.expense.findFirst({
+    where: { id: expenseId, groupId },
+  });
+  if (!existing) {
+    throw new DomainError("Expense not found.", 404);
+  }
+
+  const canEdit =
+    actor.role === "OWNER" ||
+    existing.createdByUserId === userId ||
+    existing.paidByMemberId === actor.id;
+  if (!canEdit) {
+    throw new DomainError("You do not have permission to edit this expense.", 403);
+  }
+
+  const members = await prisma.groupMember.findMany({
+    where: { groupId },
+    select: { id: true },
+  });
+  const validMemberIds = new Set(members.map((m) => m.id));
+  const { amountCents, shares } = buildValidatedShares(validMemberIds, input);
+
+  const incurredDate = input.incurredAt
+    ? new Date(input.incurredAt)
+    : existing.incurredAt;
+  if (Number.isNaN(incurredDate.getTime())) {
+    throw new DomainError("Invalid expense date.", 400);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    await tx.expenseShare.deleteMany({ where: { expenseId } });
+    const updated = await tx.expense.update({
+      where: { id: expenseId },
+      data: {
+        paidByMemberId: input.paidByMemberId,
+        description: input.description,
+        category: input.category,
+        amountCents,
+        splitType: input.splitType,
+        incurredAt: incurredDate,
+        shares: {
+          create: shares.map((s) => ({
+            memberId: s.memberId,
+            owedCents: s.owedCents,
+            basisPoints: s.basisPoints ?? null,
+          })),
+        },
+      },
+      include: { shares: true },
+    });
+
+    await tx.group.update({
+      where: { id: groupId },
+      data: { updatedAt: new Date() },
+    });
+
+    return updated;
+  });
+}
+
+export async function deleteExpenseFromGroup(
+  groupId: string,
+  expenseId: string,
+  userId: string,
+) {
+  const actor = await requireGroupMembership(groupId, userId);
+  const existing = await prisma.expense.findFirst({
+    where: { id: expenseId, groupId },
+  });
+  if (!existing) {
+    throw new DomainError("Expense not found.", 404);
+  }
+
+  const canDelete =
+    actor.role === "OWNER" ||
+    existing.createdByUserId === userId ||
+    existing.paidByMemberId === actor.id;
+  if (!canDelete) {
+    throw new DomainError("You do not have permission to delete this expense.", 403);
+  }
+
+  await prisma.$transaction([
+    prisma.expense.delete({ where: { id: expenseId } }),
+    prisma.group.update({ where: { id: groupId }, data: { updatedAt: new Date() } }),
+  ]);
+}
+
+export async function createSettlementInGroup(
+  groupId: string,
+  userId: string,
+  input: {
+    fromMemberId: string;
+    toMemberId: string;
+    amount: string;
+    note?: string | null;
+    settledAt?: string;
+  },
+) {
+  await requireGroupMembership(groupId, userId);
+  if (input.fromMemberId === input.toMemberId) {
+    throw new DomainError("Sender and recipient must be different members.", 400);
+  }
+
+  const members = await prisma.groupMember.findMany({
+    where: { groupId, id: { in: [input.fromMemberId, input.toMemberId] } },
+    select: { id: true },
+  });
+  if (members.length !== 2) {
+    throw new DomainError("Both members must belong to this group.", 400);
+  }
+
+  let amountCents: number;
+  try {
+    amountCents = parsePositiveCurrencyToCents(input.amount);
+  } catch (err) {
+    throw new DomainError((err as Error).message, 400);
+  }
+
+  const settledDate = input.settledAt ? new Date(input.settledAt) : new Date();
+  if (Number.isNaN(settledDate.getTime())) {
+    throw new DomainError("Invalid settlement date.", 400);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const settlement = await tx.settlement.create({
+      data: {
+        groupId,
+        fromMemberId: input.fromMemberId,
+        toMemberId: input.toMemberId,
+        amountCents,
+        note: input.note ?? null,
+        settledAt: settledDate,
+        createdByUserId: userId,
+      },
+    });
+    await tx.group.update({
+      where: { id: groupId },
+      data: { updatedAt: new Date() },
+    });
+    return settlement;
+  });
+}
+
+export async function deleteSettlementFromGroup(
+  groupId: string,
+  settlementId: string,
+  userId: string,
+) {
+  const actor = await requireGroupMembership(groupId, userId);
+  const existing = await prisma.settlement.findFirst({
+    where: { id: settlementId, groupId },
+  });
+  if (!existing) {
+    throw new DomainError("Settlement not found.", 404);
+  }
+
+  const canDelete =
+    actor.role === "OWNER" ||
+    existing.createdByUserId === userId ||
+    existing.fromMemberId === actor.id ||
+    existing.toMemberId === actor.id;
+  if (!canDelete) {
+    throw new DomainError("You do not have permission to remove this settlement.", 403);
+  }
+
+  await prisma.$transaction([
+    prisma.settlement.delete({ where: { id: settlementId } }),
+    prisma.group.update({ where: { id: groupId }, data: { updatedAt: new Date() } }),
+  ]);
+}
+
+export async function buildGroupExportData(
+  groupId: string,
+  userId: string,
+): Promise<GroupExportData> {
+  const workspace = await getGroupWorkspaceData(groupId, userId);
+
+  return {
+    groupName: workspace.group.name,
+    currency: workspace.group.currency,
+    generatedAt: new Date(),
+    members: workspace.members.map((m) => ({
+      id: m.id,
+      displayName: m.displayName,
+      role: m.role,
+    })),
+    expenses: workspace.expenses.map((e) => ({
+      id: e.id,
+      paidByMemberId: e.paidByMemberId,
+      paidByName: e.paidByName,
+      description: e.description,
+      category: e.category,
+      amountCents: e.amountCents,
+      splitType: e.splitType,
+      incurredAt: e.incurredAt,
+      shares: e.shares.map((s) => ({
+        memberId: s.memberId,
+        owedCents: s.owedCents,
+        basisPoints: s.basisPoints,
+      })),
+      shareSummary: e.shares
+        .map((s) => `${s.memberName}: ${formatCentsPlain(s.owedCents)}`)
+        .join("; "),
+    })),
+    settlements: workspace.settlements.map((s) => ({
+      id: s.id,
+      fromMemberId: s.fromMemberId,
+      fromName: s.fromName,
+      toMemberId: s.toMemberId,
+      toName: s.toName,
+      amountCents: s.amountCents,
+      settledAt: s.settledAt,
+      note: s.note,
+    })),
+  };
+}

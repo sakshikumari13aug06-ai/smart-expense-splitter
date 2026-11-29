@@ -1,0 +1,110 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { LayoutDashboard, LogOut, Scale } from "lucide-react";
+
+export interface NavbarUser {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export function Navbar({ user }: { user: NavbarUser | null }) {
+  const router = useRouter();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+      router.push("/login");
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/80 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center gap-6">
+          <Link
+            href={user ? "/dashboard" : "/"}
+            className="group flex items-center gap-2.5 text-slate-900 transition"
+          >
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-sm shadow-emerald-600/20 transition duration-300 group-hover:scale-105">
+              <Scale className="h-5 w-5" />
+            </div>
+            <div className="leading-tight">
+              <span className="text-base font-bold tracking-tight">SettleFlow</span>
+              <span className="hidden sm:block text-[11px] font-medium text-slate-500">
+                Smart Expense Ledger · INR &amp; Multi-Currency
+              </span>
+            </div>
+          </Link>
+
+          {user && (
+            <nav className="hidden sm:flex items-center gap-1">
+              <Link
+                href="/dashboard"
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-600 transition hover:bg-slate-100/80 hover:text-slate-900"
+              >
+                <LayoutDashboard className="h-4 w-4" />
+                Groups
+              </Link>
+            </nav>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3">
+          {user ? (
+            <>
+              <div className="hidden sm:flex flex-col items-end text-right">
+                <span className="text-sm font-semibold text-slate-900">
+                  {user.name}
+                </span>
+                <span className="text-xs text-slate-500">{user.email}</span>
+              </div>
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white ring-2 ring-emerald-500/20">
+                {user.name
+                  .split(" ")
+                  .map((p) => p[0])
+                  .join("")
+                  .slice(0, 2)
+                  .toUpperCase()}
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              >
+                <LogOut className="h-4 w-4" />
+                <span className="hidden sm:inline">
+                  {loggingOut ? "Signing out..." : "Sign out"}
+                </span>
+              </button>
+            </>
+          ) : (
+            <>
+              <Link
+                href="/login"
+                className="rounded-lg px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100"
+              >
+                Sign in
+              </Link>
+              <Link
+                href="/register"
+                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 hover:shadow"
+              >
+                Get Started
+              </Link>
+            </>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}
