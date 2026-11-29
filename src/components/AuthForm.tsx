@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useId, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
@@ -14,6 +14,7 @@ import {
   Scale,
   ShieldCheck,
   Sparkles,
+  UserPlus,
 } from "lucide-react";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -25,33 +26,55 @@ function computePasswordStrength(password: string): {
 } {
   if (!password) return { score: 0, label: "", barClass: "bg-slate-200" };
   let score = 0;
-  if (password.length >= 8) score += 1;
+  if (password.length >= 6) score += 1;
   if (/[A-Z]/.test(password) && /[a-z]/.test(password)) score += 1;
   if (/\d/.test(password)) score += 1;
-  if (/[^A-Za-z0-9]/.test(password) || password.length >= 12) score += 1;
+  if (/[^A-Za-z0-9]/.test(password) || password.length >= 10) score += 1;
 
-  if (score <= 1) return { score: 1, label: "Weak — use 8+ chars", barClass: "bg-rose-500" };
+  if (score <= 1) return { score: 1, label: "Weak — use 6+ chars", barClass: "bg-rose-500" };
   if (score === 2) return { score: 2, label: "Fair", barClass: "bg-amber-500" };
   if (score === 3) return { score: 3, label: "Good", barClass: "bg-emerald-500" };
   return { score: 4, label: "Strong", barClass: "bg-emerald-600" };
 }
 
-export function AuthForm({ mode: initialMode }: { mode: "login" | "register" }) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const nextPath = searchParams.get("next");
-  const safeNext =
-    nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
-      ? nextPath
-      : "/dashboard";
+function getSafeNextPath(): string {
+  if (typeof window === "undefined") return "/dashboard";
+  const nextPath = new URLSearchParams(window.location.search).get("next");
+  return nextPath && nextPath.startsWith("/") && !nextPath.startsWith("//")
+    ? nextPath
+    : "/dashboard";
+}
 
-  const [mode, setMode] = useState<"login" | "register">(initialMode);
+function deriveNameFromEmail(email: string): string {
+  const local = email.split("@")[0] ?? "";
+  const words = local
+    .replace(/[._+-]+/g, " ")
+    .replace(/\d+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return "SettleFlow User";
+  const formatted = words
+    .slice(0, 3)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(" ");
+  return formatted.length >= 2 ? formatted : `${formatted} User`;
+}
+
+export function AuthForm({ mode }: { mode: "login" | "register" }) {
+  const router = useRouter();
+  const uid = useId();
+  const nameInputId = `${uid}-name`;
+  const emailInputId = `${uid}-email`;
+  const passwordInputId = `${uid}-password`;
+
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [quickName, setQuickName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
 
@@ -65,10 +88,17 @@ export function AuthForm({ mode: initialMode }: { mode: "login" | "register" }) 
     [password],
   );
 
-  function switchMode(nextMode: "login" | "register") {
-    setMode(nextMode);
-    setError(null);
-    setErrorCode(null);
+  async function readJsonSafe(
+    res: Response,
+  ): Promise<{ error?: string; code?: string }> {
+    const raw = await res.text();
+    try {
+      return JSON.parse(raw) as { error?: string; code?: string };
+    } catch {
+      return {
+        error: `Server returned an unexpected response (HTTP ${res.status}).`,
+      };
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -87,14 +117,83 @@ export function AuthForm({ mode: initialMode }: { mode: "login" | "register" }) 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const json = await res.json();
+      const json = await readJsonSafe(res);
       if (!res.ok) {
+        if (mode === "login" && json.code === "USER_NOT_FOUND") {
+          setQuickName(deriveNameFromEmail(email));
+        }
+        if (mode === "register" && res.status === 409) {
+          setErrorCode("EMAIL_EXISTS");
+        } else {
+          setErrorCode(json.code ?? null);
+        }
         setError(json.error ?? "Authentication failed.");
-        setErrorCode(json.code ?? null);
         return;
       }
 
-      router.push(safeNext);
+      setPassword("");
+      setError(null);
+      setErrorCode(null);
+      router.replace(getSafeNextPath());
+      router.refresh();
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleQuickCreateAndSignIn() {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const chosenName = quickName.trim() || deriveNameFromEmail(email);
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: chosenName,
+          email,
+          password,
+        }),
+      });
+      const json = await readJsonSafe(res);
+      if (!res.ok) {
+        setErrorCode(null);
+        setError(json.error ?? "Could not create account.");
+        return;
+      }
+      setPassword("");
+      setError(null);
+      setErrorCode(null);
+      router.replace(getSafeNextPath());
+      router.refresh();
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleQuickSignInExisting() {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const json = await readJsonSafe(res);
+      if (!res.ok) {
+        setErrorCode(json.code ?? null);
+        setError(json.error ?? "Could not sign in.");
+        return;
+      }
+      setPassword("");
+      setError(null);
+      setErrorCode(null);
+      router.replace(getSafeNextPath());
       router.refresh();
     } catch {
       setError("Network error. Please try again.");
@@ -109,12 +208,15 @@ export function AuthForm({ mode: initialMode }: { mode: "login" | "register" }) 
     setDemoLoading(true);
     try {
       const res = await fetch("/api/auth/demo", { method: "POST" });
-      const json = await res.json();
+      const json = await readJsonSafe(res);
       if (!res.ok) {
         setError(json.error ?? "Unable to sign into demo workspace.");
         return;
       }
-      router.push(safeNext);
+      setPassword("");
+      setError(null);
+      setErrorCode(null);
+      router.replace(getSafeNextPath());
       router.refresh();
     } catch {
       setError("Network error while launching demo.");
@@ -151,92 +253,115 @@ export function AuthForm({ mode: initialMode }: { mode: "login" | "register" }) 
       </div>
 
       <div className="rounded-3xl border border-slate-200/90 bg-white/95 p-6 shadow-xl shadow-slate-200/50 backdrop-blur sm:p-8">
-        {/* Animated Tab Switcher */}
+        {/* Route-backed Sign In / Create Account Tabs */}
         <div className="relative grid grid-cols-2 rounded-xl bg-slate-100 p-1">
-          {(
-            [
-              { id: "login", label: "Sign In" },
-              { id: "register", label: "Create Account" },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => switchMode(tab.id)}
-              className={`relative z-10 rounded-lg py-2 text-xs font-bold transition ${
-                mode === tab.id
-                  ? "text-slate-900"
-                  : "text-slate-500 hover:text-slate-800"
-              }`}
-            >
-              {mode === tab.id && (
-                <motion.span
-                  layoutId="authModePill"
-                  transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                  className="absolute inset-0 -z-10 rounded-lg bg-white shadow-xs"
-                />
-              )}
-              {tab.label}
-            </button>
-          ))}
+          <Link
+            href="/login"
+            className={`relative z-10 rounded-lg py-2 text-center text-xs font-bold transition ${
+              mode === "login"
+                ? "bg-white text-slate-900 shadow-xs"
+                : "text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            Sign In
+          </Link>
+          <Link
+            href="/register"
+            className={`relative z-10 rounded-lg py-2 text-center text-xs font-bold transition ${
+              mode === "register"
+                ? "bg-white text-slate-900 shadow-xs"
+                : "text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            Create Account
+          </Link>
         </div>
 
         <AnimatePresence mode="wait">
           {error && (
             <motion.div
-              key={error}
+              key={`${error}-${errorCode ?? ""}`}
               initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
-              className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700"
+              className={`mt-4 rounded-xl border px-3.5 py-3 text-sm ${
+                errorCode === "USER_NOT_FOUND"
+                  ? "border-emerald-200 bg-emerald-50/80 text-slate-800"
+                  : "border-rose-200 bg-rose-50 text-rose-700"
+              }`}
             >
-              <p>{error}</p>
-              {mode === "login" && errorCode === "USER_NOT_FOUND" && isEmailValid && (
-                <button
-                  type="button"
-                  onClick={() => switchMode("register")}
-                  className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-emerald-700 underline underline-offset-2 hover:text-emerald-800"
-                >
-                  Create account with {email.trim()} →
-                </button>
+              {mode === "login" && errorCode === "USER_NOT_FOUND" && isEmailValid ? (
+                <div className="space-y-2.5">
+                  <p className="text-xs font-semibold text-emerald-900">
+                    New to SettleFlow? Create an account for{" "}
+                    <span className="underline">{email.trim()}</span> right now:
+                  </p>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={quickName}
+                      onChange={(e) => setQuickName(e.target.value)}
+                      placeholder="Your name"
+                      className="min-w-0 flex-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleQuickCreateAndSignIn}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <UserPlus className="h-3.5 w-3.5" />
+                      Create &amp; Sign In
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <p>{error}</p>
+                  {mode === "register" && errorCode === "EMAIL_EXISTS" && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={handleQuickSignInExisting}
+                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-emerald-700 underline underline-offset-2 hover:text-emerald-800"
+                    >
+                      Sign in with this email &amp; password instead →
+                    </button>
+                  )}
+                </div>
               )}
             </motion.div>
           )}
         </AnimatePresence>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          <AnimatePresence initial={false}>
-            {mode === "register" && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                className="overflow-hidden"
+          {mode === "register" && (
+            <div>
+              <label
+                htmlFor={nameInputId}
+                className="block text-sm font-medium text-slate-700"
               >
-                <label
-                  htmlFor="name"
-                  className="block text-sm font-medium text-slate-700"
-                >
-                  Full name
-                </label>
-                <input
-                  id="name"
-                  type="text"
-                  required={mode === "register"}
-                  minLength={2}
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Aarav Sharma"
-                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
+                Full name
+              </label>
+              <input
+                id={nameInputId}
+                name="name"
+                type="text"
+                autoComplete="name"
+                required
+                minLength={2}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Aarav Sharma"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+              />
+            </div>
+          )}
 
           <div>
             <div className="flex items-center justify-between">
               <label
-                htmlFor="email"
+                htmlFor={emailInputId}
                 className="block text-sm font-medium text-slate-700"
               >
                 Gmail or email address
@@ -251,8 +376,10 @@ export function AuthForm({ mode: initialMode }: { mode: "login" | "register" }) 
             <div className="relative mt-1.5">
               <Mail className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
               <input
-                id="email"
+                id={emailInputId}
+                name="email"
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -264,21 +391,23 @@ export function AuthForm({ mode: initialMode }: { mode: "login" | "register" }) 
 
           <div>
             <label
-              htmlFor="password"
+              htmlFor={passwordInputId}
               className="block text-sm font-medium text-slate-700"
             >
               Password
             </label>
             <div className="relative mt-1.5">
               <input
-                id="password"
+                id={passwordInputId}
+                name="password"
                 type={showPassword ? "text" : "password"}
+                autoComplete={mode === "register" ? "new-password" : "current-password"}
                 required
-                minLength={mode === "register" ? 8 : 1}
+                minLength={mode === "register" ? 6 : 1}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={
-                  mode === "register" ? "Minimum 8 characters" : "Enter your password"
+                  mode === "register" ? "Minimum 6 characters" : "Enter your password"
                 }
                 className="w-full rounded-xl border border-slate-300 py-2.5 pl-3.5 pr-10 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
               />

@@ -1,4 +1,4 @@
-const CACHE_NAME = "settleflow-static-v1";
+const CACHE_NAME = "settleflow-static-v2";
 const STATIC_ASSETS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -37,8 +37,13 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache API endpoints, RSC payloads, or HTML documents (keep auth fresh)
-  if (url.pathname.startsWith("/api/") || request.mode === "navigate") {
+  // Never intercept localhost/loopback dev chunks or API/navigation requests
+  if (
+    url.hostname === "localhost" ||
+    url.hostname === "127.0.0.1" ||
+    url.pathname.startsWith("/api/") ||
+    request.mode === "navigate"
+  ) {
     return;
   }
 

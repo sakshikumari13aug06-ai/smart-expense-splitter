@@ -9,11 +9,23 @@ export interface SessionTokenPayload {
   name: string;
 }
 
+export class SessionConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SessionConfigError";
+  }
+}
+
 function getJwtSecret(): Uint8Array {
-  const secret = process.env.AUTH_SECRET;
+  const secret =
+    process.env.AUTH_SECRET ||
+    process.env.NEXTAUTH_SECRET ||
+    process.env.JWT_SECRET;
   if (!secret || secret.length < 16) {
     if (process.env.NODE_ENV === "production") {
-      throw new Error("AUTH_SECRET must be set (min 16 characters) in production.");
+      throw new SessionConfigError(
+        "Server configuration error: AUTH_SECRET (min 16 characters) is missing.",
+      );
     }
     return new TextEncoder().encode("local-dev-only-auth-secret-change-me");
   }

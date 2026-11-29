@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "dev:lan": "next dev -H 0.0.0.0",
-    "build": "next build",
-    "start": "next start",
-    "start:lan": "next start -H 0.0.0.0",
+    "postinstall": "node scripts/prepare-prisma.mjs",
+    "dev": "node scripts/prepare-prisma.mjs && next dev",
+    "dev:lan": "node scripts/prepare-prisma.mjs && next dev -H 0.0.0.0",
+    "build": "node scripts/prepare-prisma.mjs --push && next build",
+    "start": "node scripts/prepare-prisma.mjs && next start",
+    "start:lan": "node scripts/prepare-prisma.mjs && next start -H 0.0.0.0",
     "lint": "eslint",
     "test": "vitest run",
     "db:seed": "tsx prisma/seed.ts"
