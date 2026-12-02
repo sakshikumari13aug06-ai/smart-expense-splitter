@@ -6,11 +6,22 @@ Designed for trips, roommates, and shared households, SettleFlow uses **integer-
 
 ## Key Engineering Highlights
 
-- **Zero Floating-Point Drift (`INR` Default + Multi-Currency)**: All amounts are parsed and persisted in integer minor units (`amountCents`), with `en-IN` lakh formatting (`₹1,25,000.00`), deterministic remainder allocation for Equal splits, and Hamilton largest-remainder allocation for Percentage splits.
+- **Zero Floating-Point Drift (`INR` Default + Equal & Manual Distribution)**: All amounts are parsed and persisted in integer minor units (`amountCents`), with `en-IN` lakh formatting (`₹1,25,000.00`). Supports **Equal Distribution** (with deterministic fair paise remainder allocation and clear *"Each Member Pays"* display), **Manual Distribution** (individual per-member inputs, real-time remaining/excess indicator, strict validation blocking mismatched saves), and percentage splits.
+- **Built-in Bill Calculator Inside Every Group**: Always-accessible calculator panel (`+`, `-`, `×`, `÷`, decimals, `C`, `⌫`, `=`, plus keyboard shortcuts) on the right side of every group dashboard with a one-click **Use Amount** action that pre-fills Add Expense.
 - **Minimum-Transaction Settlement Engine**: Computes zero-sum net balances per member (`paid - fairShare + settlementsSent - settlementsReceived`) and applies greedy max-creditor / max-debtor matching ($O(N \log N)$) to bound transfers to $\le N - 1$.
-- **Open Gmail & Password Auth + QR Invite Claiming**: Anyone can register and sign in with any valid Gmail or email address and password (`crypto.scrypt` + `timingSafeEqual`, HMAC-SHA256 JWT `HttpOnly` cookies), share invite links or scannable QR codes (`/join/[inviteToken]`), and enforce strict multi-tenant membership checks.
+- **Real Backend OTP Verification + Email/Mobile Auth**: Supports login via email or mobile number (with password or OTP), OTP-verified registration, and OTP-verified password resets using real **Resend** / **Nodemailer SMTP** (email) and **Twilio** (SMS) providers. Includes CSPRNG 6-digit OTPs, salted SHA-256 hash storage, 5-minute TTL, 60-second resend cooldown, attempt caps, and database-backed rate limiting.
 - **Cross-Platform PWA & Mobile Polish**: Includes `manifest.ts`, service worker (`/sw.js`), `180/192/512px` PNG & maskable app icons, iOS `apple-mobile-web-app` & `viewport-fit=cover` safe-area support, `16px` touch input zoom prevention, native Web Share API, and responsive mobile member cards.
 - **Visual Spending Breakdowns & Formula-Safe Exports**: Interactive Recharts donut/bar/area charts, CWE-1236 formula-safe CSV export, and multi-page binary PDF reports (`pdf-lib`).
+
+## Configuring Email & SMS OTP Providers
+
+Set either **Resend** or **SMTP** in `.env` for email OTP delivery, and **Twilio** for SMS OTP delivery (see `.env.example`):
+
+- **Email (Option A — Resend):** `RESEND_API_KEY`, `RESEND_FROM_EMAIL`
+- **Email (Option B — Nodemailer SMTP):** `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+- **SMS (Twilio):** `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` (or `TWILIO_MESSAGING_SERVICE_SID`)
+
+If a channel's credentials are missing, OTP endpoints respond with HTTP `503` and explicit configuration instructions — never issuing fake or hardcoded OTPs. You can still test workspaces immediately via **Continue with Demo Account**.
 
 ## Getting Started (Windows, Linux, macOS)
 

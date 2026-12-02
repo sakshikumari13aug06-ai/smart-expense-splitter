@@ -1,7 +1,14 @@
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { computePasswordStrength, detectEmailTypo } from "../auth-helpers";
+import {
+  computePasswordStrength,
+  detectEmailTypo,
+  maskTarget,
+  normalizeMobileNumber,
+  parseAuthIdentifier,
+} from "../auth-helpers";
 import { hashPassword, verifyPassword } from "../password";
+import { registerSchema } from "../validation";
 
 describe("bcryptjs password hashing and verification", () => {
   it("hashes with bcryptjs and verifies exact password without altering input", async () => {
@@ -34,5 +41,37 @@ describe("Email typo detection and password strength", () => {
   it("scores password strength accurately", () => {
     expect(computePasswordStrength("abc").score).toBe(1);
     expect(computePasswordStrength("Abcdef1!").score).toBe(4);
+  });
+
+  it("normalizes mobile numbers, identifiers, and masks OTP targets cleanly", () => {
+    expect(normalizeMobileNumber("98765 43210")).toBe("+919876543210");
+    expect(normalizeMobileNumber("+1 415 555 2671")).toBe("+14155552671");
+    expect(() => normalizeMobileNumber("123")).toThrow();
+
+    expect(parseAuthIdentifier("  Sakshi@Gmail.com ")).toEqual({
+      type: "EMAIL",
+      normalized: "sakshi@gmail.com",
+    });
+    expect(parseAuthIdentifier("9876543210")).toEqual({
+      type: "MOBILE",
+      normalized: "+919876543210",
+    });
+    expect(() => parseAuthIdentifier("notanemail")).toThrow(
+      "Enter a valid email address",
+    );
+
+    const parsedReg = registerSchema.parse({
+      name: "  Aarav Sharma ",
+      email: "  AARAV@GMAIL.COM  ",
+      mobileNumber: "",
+      password: "Password123!",
+      confirmPassword: "Password123!",
+    });
+    expect(parsedReg.email).toBe("aarav@gmail.com");
+    expect(parsedReg.mobileNumber).toBeNull();
+    expect(parsedReg.verifyWithOtp).toBe(false);
+
+    expect(maskTarget("EMAIL", "sakshi@gmail.com")).toBe("sa***@gmail.com");
+    expect(maskTarget("SMS", "+919876543210")).toBe("+91******3210");
   });
 });

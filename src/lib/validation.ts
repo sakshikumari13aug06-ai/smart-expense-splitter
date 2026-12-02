@@ -1,26 +1,123 @@
 import { z } from "zod";
 import { EXPENSE_CATEGORIES, SUPPORTED_CURRENCIES } from "./accounting";
+import { normalizeMobileNumber } from "./auth-helpers";
 
 const currencyCodes = Object.keys(SUPPORTED_CURRENCIES) as [string, ...string[]];
 const categoryKeys = Object.keys(EXPENSE_CATEGORIES) as [string, ...string[]];
 
-export const registerSchema = z.object({
-  name: z.string().trim().min(2, "Name must be at least 2 characters").max(60),
-  email: z.string().trim().toLowerCase().email("Enter a valid email address"),
-  password: z
+const optionalMobileFieldSchema = z
+  .string()
+  .trim()
+  .optional()
+  .or(z.literal(""))
+  .transform((val, ctx) => {
+    const cleaned = (val ?? "").trim();
+    if (!cleaned) return null;
+    try {
+      return normalizeMobileNumber(cleaned);
+    } catch (err) {
+      ctx.addIssue({
+        code: "custom",
+        message: (err as Error).message,
+      });
+      return z.NEVER;
+    }
+  });
+
+export const registerRequestOtpSchema = z
+  .object({
+    name: z.string().trim().min(2, "Name must be at least 2 characters").max(60),
+    email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+    mobileNumber: optionalMobileFieldSchema,
+    password: z
+      .string()
+      .min(6, "Password must be at least 6 characters")
+      .max(128),
+    confirmPassword: z.string().optional(),
+    verifyWithOtp: z.boolean().optional().default(false),
+    channel: z.enum(["EMAIL", "SMS"]).optional().default("EMAIL"),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      data.confirmPassword !== undefined &&
+      data.password !== data.confirmPassword
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Passwords do not match.",
+        path: ["confirmPassword"],
+      });
+    }
+    if (data.verifyWithOtp && data.channel === "SMS" && !data.mobileNumber) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter a mobile number to receive SMS OTP verification.",
+        path: ["mobileNumber"],
+      });
+    }
+  });
+
+export const registerSchema = registerRequestOtpSchema;
+
+export const otpVerifyChallengeSchema = z.object({
+  challengeId: z.string().trim().min(1, "Verification session is missing."),
+  otp: z
     .string()
-    .min(6, "Password must be at least 6 characters")
-    .max(128),
+    .trim()
+    .regex(/^\d{6}$/, "Enter the 6-digit verification code."),
 });
 
-export const loginSchema = z.object({
-  email: z.string().trim().toLowerCase().email("Enter a valid email address"),
-  password: z.string().min(1, "Password is required").max(128),
+export const resendOtpSchema = z.object({
+  challengeId: z.string().trim().min(1, "Verification session is missing."),
 });
 
-export const forgotPasswordSchema = z.object({
-  email: z.string().trim().toLowerCase().email("Enter a valid email address"),
+export const loginSchema = z
+  .object({
+    identifier: z.string().trim().min(3, "Enter your email or mobile number").optional(),
+    email: z.string().trim().optional(),
+    password: z.string().min(1, "Password is required").max(128),
+  })
+  .transform((data, ctx) => {
+    const id = (data.identifier || data.email || "").trim();
+    if (!id) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter your email address or mobile number.",
+        path: ["identifier"],
+      });
+      return z.NEVER;
+    }
+    return { identifier: id, password: data.password };
+  });
+
+export const loginOtpRequestSchema = z.object({
+  identifier: z.string().trim().min(3, "Enter your email or mobile number"),
+  channel: z.enum(["EMAIL", "SMS"]).optional(),
 });
+
+export const forgotPasswordOtpRequestSchema = z
+  .object({
+    identifier: z.string().trim().min(3).optional(),
+    email: z.string().trim().optional(),
+    channel: z.enum(["EMAIL", "SMS"]).optional(),
+    useOtp: z.boolean().optional(),
+  })
+  .transform((data, ctx) => {
+    const id = (data.identifier || data.email || "").trim();
+    if (!id) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter your registered email address or mobile number.",
+        path: ["identifier"],
+      });
+      return z.NEVER;
+    }
+    return {
+      identifier: id,
+      channel: data.channel,
+      useOtp: data.useOtp,
+    };
+  });
 
 export const resetPasswordSchema = z
   .object({

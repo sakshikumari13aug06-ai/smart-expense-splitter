@@ -7,6 +7,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
+  Calculator,
   Check,
   CheckCircle2,
   Copy,
@@ -33,11 +34,13 @@ import {
   formatCents,
   SUPPORTED_CURRENCIES,
   type ExpenseCategory,
+  type SplitType,
 } from "@/lib/accounting";
 import { copyTextCrossPlatform } from "@/lib/clipboard";
 import type { GroupWorkspaceData } from "@/lib/groups";
 import { ExpenseModal } from "./ExpenseModal";
 import { GroupAnalyticsCharts } from "./GroupAnalyticsCharts";
+import { GroupCalculatorModal } from "./GroupCalculatorModal";
 import { QrCanvas } from "./QrCanvas";
 import { SettlementModal } from "./SettlementModal";
 
@@ -61,6 +64,12 @@ export function GroupWorkspaceClient({
   const [editingExpense, setEditingExpense] = useState<
     GroupWorkspaceData["expenses"][number] | null
   >(null);
+  const [showCalculatorModal, setShowCalculatorModal] = useState(false);
+  const [calculatorPrefillAmount, setCalculatorPrefillAmount] = useState<
+    string | null
+  >(null);
+  const [selectedDistributionMode, setSelectedDistributionMode] =
+    useState<SplitType>("EQUAL");
   const [showSettlementModal, setShowSettlementModal] = useState(false);
   const [settlementPrefill, setSettlementPrefill] = useState<{
     fromMemberId: string;
@@ -415,6 +424,7 @@ export function GroupWorkspaceClient({
             type="button"
             onClick={() => {
               setEditingExpense(null);
+              setCalculatorPrefillAmount(null);
               setShowExpenseModal(true);
             }}
             className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-slate-800"
@@ -422,7 +432,72 @@ export function GroupWorkspaceClient({
             <Plus className="h-4 w-4" />
             Add Expense
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShowCalculatorModal(true)}
+            aria-label="Open Calculator"
+            title="Open built-in bill calculator"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 shadow-2xs transition hover:bg-emerald-100"
+          >
+            <Calculator className="h-4 w-4 text-emerald-700" />
+            Calculator
+          </button>
         </div>
+      </div>
+
+      {/* Quick Expense Distribution Selector & Dashboard Shortcut */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs sm:px-5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Distribution Mode
+          </span>
+          <div className="inline-flex rounded-xl bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => setSelectedDistributionMode("EQUAL")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                selectedDistributionMode === "EQUAL"
+                  ? "bg-white text-slate-900 shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Equal Distribution
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedDistributionMode("EXACT")}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                selectedDistributionMode === "EXACT"
+                  ? "bg-white text-slate-900 shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Manual Distribution
+            </button>
+          </div>
+          <span className="hidden text-xs text-slate-500 md:inline">
+            {selectedDistributionMode === "EQUAL"
+              ? "Divides bills evenly across members with fair paise rounding."
+              : "Specify custom per-member amounts matching the bill total."}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setEditingExpense(null);
+            setCalculatorPrefillAmount(null);
+            setShowExpenseModal(true);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          New{" "}
+          {selectedDistributionMode === "EQUAL"
+            ? "Equal Split"
+            : "Manual Split"}
+        </button>
       </div>
 
       {actionError && (
@@ -504,6 +579,111 @@ export function GroupWorkspaceClient({
           </p>
         </div>
       </div>
+
+      {/* Member Contributions & Balances Overview */}
+      <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
+              <Users className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Member Contributions &amp; Balances
+              </h2>
+              <p className="text-xs text-slate-500">
+                Individual contributions, fair expense share, and who owes or receives money
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("balances")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+          >
+            <UserPlus className="h-3.5 w-3.5 text-emerald-600" />
+            Manage Members ({members.length})
+          </button>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {members.map((m) => {
+            const bal = analysis.memberBalances.find(
+              (b) => b.memberId === m.id,
+            );
+            const paidCents = bal?.paidCents ?? 0;
+            const owedCents = bal?.owedCents ?? 0;
+            const netCents = bal?.netCents ?? 0;
+            return (
+              <div
+                key={m.id}
+                className="rounded-xl border border-slate-200/90 bg-slate-50/70 p-4 transition hover:bg-white hover:shadow-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm font-bold text-slate-900">
+                        {m.displayName}
+                      </span>
+                      {m.id === currentMember.id && (
+                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                          You
+                        </span>
+                      )}
+                      {m.role === "OWNER" && (
+                        <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          Owner
+                        </span>
+                      )}
+                    </div>
+                    {m.email ? (
+                      <p className="mt-0.5 truncate text-xs text-slate-500">
+                        {m.email}
+                      </p>
+                    ) : (
+                      <p className="mt-0.5 text-xs text-slate-400">
+                        {m.isLinkedUser ? "Active member" : "Invite pending"}
+                      </p>
+                    )}
+                  </div>
+
+                  <span
+                    className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${
+                      netCents > 0
+                        ? "bg-emerald-100 text-emerald-800"
+                        : netCents < 0
+                          ? "bg-rose-100 text-rose-700"
+                          : "bg-slate-200/80 text-slate-700"
+                    }`}
+                  >
+                    {netCents > 0
+                      ? `Receives ${formatCents(netCents, group.currency)}`
+                      : netCents < 0
+                        ? `Owes ${formatCents(-netCents, group.currency)}`
+                        : "Settled"}
+                  </span>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-200/70 pt-2.5 text-xs">
+                  <div>
+                    <div className="text-[11px] text-slate-500">Contributed</div>
+                    <div className="font-semibold text-slate-900 tabular-nums">
+                      {formatCents(paidCents, group.currency)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[11px] text-slate-500">Total Share</div>
+                    <div className="font-semibold text-slate-900 tabular-nums">
+                      {formatCents(owedCents, group.currency)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Optimal Settlement Plan */}
       <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs sm:p-6">
@@ -704,7 +884,11 @@ export function GroupWorkspaceClient({
                             {exp.incurredAt.slice(0, 10)}
                           </span>
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-600">
-                            {exp.splitType}
+                            {exp.splitType === "EQUAL"
+                              ? "Equal Distribution"
+                              : exp.splitType === "EXACT"
+                                ? "Manual Distribution"
+                                : "Percent Split"}
                           </span>
                         </div>
 
@@ -712,15 +896,21 @@ export function GroupWorkspaceClient({
                           {exp.description}
                         </p>
                         <p className="mt-0.5 text-xs text-slate-600">
-                          Paid by <span className="font-semibold">{exp.paidByName}</span>{" "}
-                          · Shares:{" "}
-                          {exp.shares
-                            .map(
-                              (s) =>
-                                `${s.memberName.split(" ")[0]} (${formatCents(s.owedCents, group.currency)})`,
-                            )
-                            .join(", ")}
+                          Paid by <span className="font-semibold text-slate-900">{exp.paidByName}</span>
                         </p>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {exp.shares.map((s) => (
+                            <span
+                              key={s.memberId}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200/80 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 tabular-nums"
+                            >
+                              <span>{s.memberName.split(" ")[0]}:</span>
+                              <span className="font-semibold text-slate-900">
+                                {formatCents(s.owedCents, group.currency)}
+                              </span>
+                            </span>
+                          ))}
+                        </div>
                       </div>
 
                       <div className="flex items-center justify-between gap-4 sm:justify-end">
@@ -734,6 +924,7 @@ export function GroupWorkspaceClient({
                               type="button"
                               title="Edit expense"
                               onClick={() => {
+                                setCalculatorPrefillAmount(null);
                                 setEditingExpense(exp);
                                 setShowExpenseModal(true);
                               }}
@@ -1133,19 +1324,37 @@ export function GroupWorkspaceClient({
 
       {showExpenseModal && (
         <ExpenseModal
+          key={`${editingExpense?.id ?? "new"}-${calculatorPrefillAmount ?? "blank"}-${selectedDistributionMode}`}
           groupId={group.id}
           currency={group.currency}
           members={members}
           defaultPayerId={currentMember.id}
           editingExpense={editingExpense}
+          initialAmount={calculatorPrefillAmount ?? undefined}
+          initialSplitType={editingExpense ? undefined : selectedDistributionMode}
           onClose={() => {
             setShowExpenseModal(false);
             setEditingExpense(null);
+            setCalculatorPrefillAmount(null);
           }}
           onSaved={() => {
             setShowExpenseModal(false);
             setEditingExpense(null);
+            setCalculatorPrefillAmount(null);
             refreshWorkspace();
+          }}
+        />
+      )}
+
+      {showCalculatorModal && (
+        <GroupCalculatorModal
+          currency={group.currency}
+          onClose={() => setShowCalculatorModal(false)}
+          onUseAmount={(amountStr) => {
+            setEditingExpense(null);
+            setCalculatorPrefillAmount(amountStr);
+            setShowCalculatorModal(false);
+            setShowExpenseModal(true);
           }}
         />
       )}

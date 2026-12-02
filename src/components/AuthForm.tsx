@@ -2,23 +2,32 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
   CheckCircle2,
   Eye,
   EyeOff,
+  Info,
+  KeyRound,
   Loader2,
   Mail,
+  Phone,
   Scale,
   ShieldCheck,
+  Smartphone,
   Sparkles,
-  UserPlus,
 } from "lucide-react";
 import { computePasswordStrength, detectEmailTypo } from "@/lib/auth-helpers";
+import { OtpVerificationStep } from "./OtpVerificationStep";
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const emptySubscribe = () => () => {};
 
 function getSafeNextPath(): string {
@@ -29,20 +38,12 @@ function getSafeNextPath(): string {
     : "/dashboard";
 }
 
-function deriveNameFromEmail(email: string): string {
-  const local = email.split("@")[0] ?? "";
-  const words = local
-    .replace(/[._+-]+/g, " ")
-    .replace(/\d+/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return "SettleFlow User";
-  const formatted = words
-    .slice(0, 3)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-    .join(" ");
-  return formatted.length >= 2 ? formatted : `${formatted} User`;
+interface PendingOtpChallenge {
+  challengeId: string;
+  channel: "EMAIL" | "SMS";
+  maskedTarget: string;
+  expiresInSeconds: number;
+  cooldownSeconds: number;
 }
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
@@ -50,7 +51,12 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const uid = useId();
   const nameInputId = `${uid}-name`;
   const emailInputId = `${uid}-email`;
+  const mobileInputId = `${uid}-mobile`;
+  const identifierInputId = `${uid}-identifier`;
   const passwordInputId = `${uid}-password`;
+  const confirmPasswordInputId = `${uid}-confirm-password`;
+
+  const submitLockRef = useRef(false);
 
   const searchStr = useSyncExternalStore(
     emptySubscribe,
@@ -62,33 +68,59 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     [searchStr],
   );
 
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  // Shared & Login states
+  const [loginMethod, setLoginMethod] = useState<"PASSWORD" | "OTP">("PASSWORD");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+
+  // Registration states
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [mobileNumber, setMobileNumber] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [verifyWithOtp, setVerifyWithOtp] = useState(false);
+  const [otpChannel, setOtpChannel] = useState<"EMAIL" | "SMS">("EMAIL");
+
+  // Optional OTP challenge step
+  const [pendingOtp, setPendingOtp] = useState<PendingOtpChallenge | null>(null);
+  const [otpNotice, setOtpNotice] = useState<string | null>(null);
+
   const [error, setError] = useState<string | null>(null);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
-  const [quickName, setQuickName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
+  const [navigating, setNavigating] = useState(false);
 
-  const isEmailValid = useMemo(() => EMAIL_RE.test(email.trim()), [email]);
-  const isGmail = useMemo(
-    () => email.trim().toLowerCase().endsWith("@gmail.com"),
-    [email],
+  const isBusy = submitting || demoLoading || navigating;
+
+  const emailToCheck = mode === "register" ? email : identifier;
+  const emailSuggestion = useMemo(
+    () => (emailToCheck.includes("@") ? detectEmailTypo(emailToCheck) : null),
+    [emailToCheck],
   );
-  const emailSuggestion = useMemo(() => detectEmailTypo(email), [email]);
   const passwordStrength = useMemo(
     () => computePasswordStrength(password),
     [password],
   );
+  const passwordsMatch =
+    confirmPassword.length > 0 && password === confirmPassword;
 
   async function readJsonSafe(
     res: Response,
-  ): Promise<{ error?: string; code?: string }> {
+  ): Promise<{
+    error?: string;
+    code?: string;
+    mode?: string;
+    challengeId?: string;
+    channel?: "EMAIL" | "SMS";
+    maskedTarget?: string;
+    expiresInSeconds?: number;
+    cooldownSeconds?: number;
+  }> {
     const raw = await res.text();
     try {
-      return JSON.parse(raw) as { error?: string; code?: string };
+      return JSON.parse(raw);
     } catch {
       return {
         error: `Server returned an unexpected response (HTTP ${res.status}).`,
@@ -96,111 +128,209 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     }
   }
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setErrorCode(null);
-    setSubmitting(true);
-
-    try {
-      const endpoint = mode === "login" ? "/api/auth/login" : "/api/auth/register";
-      const payload =
-        mode === "login" ? { email, password } : { name, email, password };
-
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const json = await readJsonSafe(res);
-      if (!res.ok) {
-        if (mode === "login" && json.code === "USER_NOT_FOUND") {
-          setQuickName(deriveNameFromEmail(email));
-        }
-        if (mode === "register" && res.status === 409) {
-          setErrorCode("EMAIL_EXISTS");
-        } else {
-          setErrorCode(json.code ?? null);
-        }
-        setError(json.error ?? "Authentication failed.");
-        return;
-      }
-
-      setPassword("");
-      setError(null);
-      setErrorCode(null);
-      router.replace(getSafeNextPath());
-      router.refresh();
-    } catch {
-      setError("Network error. Please try again.");
-    } finally {
-      setSubmitting(false);
-    }
+  function completeAuthRedirect() {
+    setNavigating(true);
+    const target = getSafeNextPath();
+    router.replace(target);
+    router.refresh();
   }
 
-  async function handleQuickCreateAndSignIn() {
+  async function handlePasswordLogin(e: React.FormEvent) {
+    e.preventDefault();
+    if (submitLockRef.current || navigating) return;
+    submitLockRef.current = true;
     setError(null);
+    setOtpNotice(null);
     setSubmitting(true);
+
+    let succeeded = false;
     try {
-      const chosenName = quickName.trim() || deriveNameFromEmail(email);
-      const res = await fetch("/api/auth/register", {
+      const normalizedIdentifier = identifier.includes("@")
+        ? identifier.trim().toLowerCase()
+        : identifier.trim();
+
+      const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: chosenName,
-          email,
+          identifier: normalizedIdentifier,
           password,
         }),
       });
       const json = await readJsonSafe(res);
       if (!res.ok) {
-        setErrorCode(null);
-        setError(json.error ?? "Could not create account.");
+        setError(json.error ?? "Sign in failed.");
         return;
       }
+
+      succeeded = true;
       setPassword("");
-      setError(null);
-      setErrorCode(null);
-      router.replace(getSafeNextPath());
-      router.refresh();
+      completeAuthRedirect();
     } catch {
       setError("Network error. Please try again.");
     } finally {
+      if (!succeeded) {
+        submitLockRef.current = false;
+        setSubmitting(false);
+      }
+    }
+  }
+
+  async function handleRequestLoginOtp(e: React.FormEvent) {
+    e.preventDefault();
+    if (submitLockRef.current || navigating) return;
+    submitLockRef.current = true;
+    setError(null);
+    setOtpNotice(null);
+    setSubmitting(true);
+
+    try {
+      const trimmedId = identifier.trim();
+      const inferredChannel = trimmedId.includes("@") ? "EMAIL" : "SMS";
+      const res = await fetch("/api/auth/login/otp/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          identifier: trimmedId,
+          channel: trimmedId.includes("@") ? otpChannel : inferredChannel,
+        }),
+      });
+      const json = await readJsonSafe(res);
+      if (res.status === 503) {
+        setOtpNotice(
+          json.error ??
+            "Optional OTP delivery is not configured on this server. Sign in with your email and password instead.",
+        );
+        return;
+      }
+      if (!res.ok || !json.challengeId) {
+        setError(json.error ?? "Unable to send login OTP.");
+        return;
+      }
+      setPendingOtp({
+        challengeId: json.challengeId,
+        channel: json.channel ?? "EMAIL",
+        maskedTarget: json.maskedTarget ?? trimmedId,
+        expiresInSeconds: json.expiresInSeconds ?? 300,
+        cooldownSeconds: json.cooldownSeconds ?? 60,
+      });
+    } catch {
+      setError("Network error sending OTP.");
+    } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   }
 
-  async function handleQuickSignInExisting() {
+  async function handleVerifyLoginOtp(challengeId: string, otp: string) {
+    const res = await fetch("/api/auth/login/otp/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challengeId, otp }),
+    });
+    const json = await readJsonSafe(res);
+    if (!res.ok) {
+      throw new Error(json.error ?? "Invalid OTP code.");
+    }
+    completeAuthRedirect();
+  }
+
+  async function submitRegistration(forceOtp: boolean) {
+    if (submitLockRef.current || navigating) return;
+    submitLockRef.current = true;
     setError(null);
+    setOtpNotice(null);
+
+    if (password !== confirmPassword) {
+      submitLockRef.current = false;
+      setError("Passwords do not match.");
+      return;
+    }
+
     setSubmitting(true);
+    let succeeded = false;
     try {
-      const res = await fetch("/api/auth/login", {
+      const normalizedEmail = email.trim().toLowerCase();
+      const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+          name: name.trim(),
+          email: normalizedEmail,
+          mobileNumber: mobileNumber.trim() || undefined,
+          password,
+          confirmPassword,
+          verifyWithOtp: forceOtp,
+          channel: otpChannel,
+        }),
       });
       const json = await readJsonSafe(res);
-      if (!res.ok) {
-        setErrorCode(json.code ?? null);
-        setError(json.error ?? "Could not sign in.");
+
+      if (res.status === 503 && forceOtp) {
+        setOtpNotice(
+          `${json.error ?? "Optional OTP delivery is not configured yet."} Uncheck OTP or click Create Account directly to finish signing up without OTP.`,
+        );
+        setVerifyWithOtp(false);
         return;
       }
+
+      if (!res.ok) {
+        setError(json.error ?? "Unable to create account.");
+        return;
+      }
+
+      if (json.challengeId) {
+        setPendingOtp({
+          challengeId: json.challengeId,
+          channel: json.channel ?? otpChannel,
+          maskedTarget: json.maskedTarget ?? normalizedEmail,
+          expiresInSeconds: json.expiresInSeconds ?? 300,
+          cooldownSeconds: json.cooldownSeconds ?? 60,
+        });
+        return;
+      }
+
+      succeeded = true;
       setPassword("");
-      setError(null);
-      setErrorCode(null);
-      router.replace(getSafeNextPath());
-      router.refresh();
+      setConfirmPassword("");
+      completeAuthRedirect();
     } catch {
-      setError("Network error. Please try again.");
+      setError("Network error while creating your account.");
     } finally {
-      setSubmitting(false);
+      if (!succeeded) {
+        submitLockRef.current = false;
+        setSubmitting(false);
+      }
     }
+  }
+
+  async function handleRegisterSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    await submitRegistration(verifyWithOtp);
+  }
+
+  async function handleVerifyRegisterOtp(challengeId: string, otp: string) {
+    const res = await fetch("/api/auth/register/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challengeId, otp }),
+    });
+    const json = await readJsonSafe(res);
+    if (!res.ok) {
+      throw new Error(json.error ?? "OTP verification failed.");
+    }
+    setPassword("");
+    setConfirmPassword("");
+    completeAuthRedirect();
   }
 
   async function handleDemoLogin() {
+    if (submitLockRef.current || navigating) return;
+    submitLockRef.current = true;
     setError(null);
-    setErrorCode(null);
+    setOtpNotice(null);
     setDemoLoading(true);
+    let succeeded = false;
     try {
       const res = await fetch("/api/auth/demo", { method: "POST" });
       const json = await readJsonSafe(res);
@@ -208,20 +338,21 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         setError(json.error ?? "Unable to sign into demo account.");
         return;
       }
+      succeeded = true;
       setPassword("");
-      setError(null);
-      setErrorCode(null);
-      router.replace(getSafeNextPath());
-      router.refresh();
+      completeAuthRedirect();
     } catch {
       setError("Network error while launching demo.");
     } finally {
-      setDemoLoading(false);
+      if (!succeeded) {
+        submitLockRef.current = false;
+        setDemoLoading(false);
+      }
     }
   }
 
-  const forgotHref = email.trim()
-    ? `/forgot-password?email=${encodeURIComponent(email.trim())}`
+  const forgotHref = identifier.trim()
+    ? `/forgot-password?identifier=${encodeURIComponent(identifier.trim())}`
     : "/forgot-password";
 
   return (
@@ -242,12 +373,13 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         </Link>
         <h1 className="mt-5 text-2xl font-bold tracking-tight text-slate-900">
           {mode === "login"
-            ? "Sign in with your email"
+            ? "Sign in to SettleFlow"
             : "Create your free account"}
         </h1>
         <p className="mt-1.5 text-sm text-slate-600">
-          Use any valid Gmail or email address and password to sync groups across
-          devices.
+          {mode === "login"
+            ? "Sign in with your email address or mobile number to open your workspace."
+            : "Start splitting trip, household, and group expenses in seconds."}
         </p>
       </div>
 
@@ -286,62 +418,248 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         <AnimatePresence mode="wait">
           {error && (
             <motion.div
-              key={`${error}-${errorCode ?? ""}`}
+              key={error}
               initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
-              className={`mt-4 rounded-xl border px-3.5 py-3 text-sm ${
-                errorCode === "USER_NOT_FOUND"
-                  ? "border-emerald-200 bg-emerald-50/80 text-slate-800"
-                  : "border-rose-200 bg-rose-50 text-rose-700"
-              }`}
+              className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-700"
             >
-              {mode === "login" && errorCode === "USER_NOT_FOUND" && isEmailValid ? (
-                <div className="space-y-2.5">
-                  <p className="text-xs font-semibold text-emerald-900">
-                    New to SettleFlow? Create an account for{" "}
-                    <span className="underline">{email.trim()}</span> right now:
-                  </p>
-                  <div className="flex gap-2">
+              {error}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {otpNotice && (
+          <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-900">
+            <div className="flex items-start gap-2">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div className="space-y-1.5">
+                <p>{otpNotice}</p>
+                {mode === "login" && loginMethod === "OTP" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginMethod("PASSWORD");
+                      setOtpNotice(null);
+                    }}
+                    className="font-bold text-amber-950 underline underline-offset-2 hover:text-emerald-700"
+                  >
+                    Switch to Password Sign In
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 2: Optional OTP Verification View */}
+        {pendingOtp ? (
+          <div className="mt-5">
+            <OtpVerificationStep
+              challengeId={pendingOtp.challengeId}
+              channel={pendingOtp.channel}
+              maskedTarget={pendingOtp.maskedTarget}
+              initialExpiresInSeconds={pendingOtp.expiresInSeconds}
+              initialCooldownSeconds={pendingOtp.cooldownSeconds}
+              submitLabel={
+                mode === "register"
+                  ? "Verify OTP & Create Account"
+                  : "Verify OTP & Sign In"
+              }
+              onVerify={
+                mode === "register"
+                  ? handleVerifyRegisterOtp
+                  : handleVerifyLoginOtp
+              }
+              onBack={() => {
+                setPendingOtp(null);
+                setError(null);
+              }}
+            />
+          </div>
+        ) : mode === "login" ? (
+          /* LOGIN VIEW */
+          <div className="mt-5 space-y-4">
+            <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  setLoginMethod("PASSWORD");
+                  setError(null);
+                  setOtpNotice(null);
+                }}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  loginMethod === "PASSWORD"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Password
+              </button>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  setLoginMethod("OTP");
+                  setError(null);
+                  setOtpNotice(null);
+                }}
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                  loginMethod === "OTP"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                OTP Login (Optional)
+              </button>
+            </div>
+
+            <form
+              onSubmit={
+                loginMethod === "PASSWORD"
+                  ? handlePasswordLogin
+                  : handleRequestLoginOtp
+              }
+              className="space-y-4"
+            >
+              <div>
+                <label
+                  htmlFor={identifierInputId}
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  Email address or mobile number
+                </label>
+                <div className="relative mt-1.5">
+                  <Mail className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+                  <input
+                    id={identifierInputId}
+                    name="identifier"
+                    type="text"
+                    autoComplete="username"
+                    required
+                    disabled={isBusy}
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder="you@gmail.com or +919876543210"
+                    className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-50"
+                  />
+                </div>
+
+                {emailSuggestion && (
+                  <div className="mt-1.5 flex items-center justify-between rounded-lg border border-amber-200/80 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+                    <span>
+                      Did you mean <strong>{emailSuggestion}</strong>?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setIdentifier(emailSuggestion)}
+                      className="font-bold text-amber-900 underline underline-offset-2 hover:text-emerald-700"
+                    >
+                      Fix typo
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {loginMethod === "PASSWORD" ? (
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor={passwordInputId}
+                      className="block text-sm font-medium text-slate-700"
+                    >
+                      Password
+                    </label>
+                    <Link
+                      href={forgotHref}
+                      className="text-xs font-semibold text-emerald-700 transition hover:text-emerald-800 hover:underline"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
+                  <div className="relative mt-1.5">
                     <input
-                      type="text"
-                      value={quickName}
-                      onChange={(e) => setQuickName(e.target.value)}
-                      placeholder="Your name"
-                      className="min-w-0 flex-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-emerald-500"
+                      id={passwordInputId}
+                      name="password"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      required
+                      disabled={isBusy}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter your password"
+                      className="w-full rounded-xl border border-slate-300 py-2.5 pl-3.5 pr-10 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-50"
                     />
                     <button
                       type="button"
-                      disabled={submitting}
-                      onClick={handleQuickCreateAndSignIn}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-2.5 top-2 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
                     >
-                      <UserPlus className="h-3.5 w-3.5" />
-                      Create &amp; Sign In
+                      {showPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
                     </button>
                   </div>
                 </div>
               ) : (
                 <div>
-                  <p>{error}</p>
-                  {mode === "register" && errorCode === "EMAIL_EXISTS" && (
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={handleQuickSignInExisting}
-                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-emerald-700 underline underline-offset-2 hover:text-emerald-800"
-                    >
-                      Sign in with this email &amp; password instead →
-                    </button>
-                  )}
+                  <span className="block text-xs font-semibold text-slate-600">
+                    Deliver verification code via
+                  </span>
+                  <div className="mt-1.5 grid grid-cols-2 gap-2">
+                    {(["EMAIL", "SMS"] as const).map((ch) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setOtpChannel(ch)}
+                        className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                          otpChannel === ch
+                            ? "border-emerald-600 bg-emerald-50 text-emerald-800"
+                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        {ch === "EMAIL" ? "Email OTP" : "Mobile SMS OTP"}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
-            </motion.div>
-          )}
-        </AnimatePresence>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-          {mode === "register" && (
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {submitting || navigating ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {navigating
+                      ? "Opening Workspace..."
+                      : loginMethod === "PASSWORD"
+                        ? "Signing in..."
+                        : "Sending OTP..."}
+                  </>
+                ) : (
+                  <>
+                    {loginMethod === "PASSWORD"
+                      ? "Sign in to Workspace"
+                      : "Send Login OTP"}
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
+              </button>
+            </form>
+          </div>
+        ) : (
+          /* REGISTRATION VIEW */
+          <form onSubmit={handleRegisterSubmit} className="mt-5 space-y-4">
             <div>
               <label
                 htmlFor={nameInputId}
@@ -355,147 +673,242 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 type="text"
                 autoComplete="name"
                 required
+                disabled={isBusy}
                 minLength={2}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Aarav Sharma"
-                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-50"
               />
             </div>
-          )}
 
-          <div>
-            <div className="flex items-center justify-between">
+            <div>
               <label
                 htmlFor={emailInputId}
                 className="block text-sm font-medium text-slate-700"
               >
-                Gmail or email address
+                Email address
               </label>
-              {isEmailValid && !emailSuggestion && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {isGmail ? "Valid Gmail" : "Valid email"}
-                </span>
+              <div className="relative mt-1.5">
+                <Mail className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+                <input
+                  id={emailInputId}
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  disabled={isBusy}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="yourname@gmail.com"
+                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-50"
+                />
+              </div>
+
+              {emailSuggestion && (
+                <div className="mt-1.5 flex items-center justify-between rounded-lg border border-amber-200/80 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">
+                  <span>
+                    Did you mean <strong>{emailSuggestion}</strong>?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEmail(emailSuggestion)}
+                    className="font-bold text-amber-900 underline underline-offset-2 hover:text-emerald-700"
+                  >
+                    Fix typo
+                  </button>
+                </div>
               )}
             </div>
-            <div className="relative mt-1.5">
-              <Mail className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
-              <input
-                id={emailInputId}
-                name="email"
-                type="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="yourname@gmail.com"
-                className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-              />
+
+            <div>
+              <label
+                htmlFor={mobileInputId}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Mobile number{" "}
+                <span className="text-xs font-normal text-slate-400">
+                  (optional)
+                </span>
+              </label>
+              <div className="relative mt-1.5">
+                <Phone className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
+                <input
+                  id={mobileInputId}
+                  name="mobileNumber"
+                  type="tel"
+                  autoComplete="tel"
+                  disabled={isBusy}
+                  value={mobileNumber}
+                  onChange={(e) => setMobileNumber(e.target.value)}
+                  placeholder="+919876543210 or 9876543210"
+                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-50"
+                />
+              </div>
             </div>
 
-            {emailSuggestion && (
-              <div className="mt-1.5 flex items-center justify-between rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800 border border-amber-200/80">
-                <span>
-                  Did you mean <strong>{emailSuggestion}</strong>?
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setEmail(emailSuggestion)}
-                  className="font-bold text-amber-900 underline underline-offset-2 hover:text-emerald-700"
-                >
-                  Fix typo
-                </button>
-              </div>
-            )}
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between">
+            <div>
               <label
                 htmlFor={passwordInputId}
                 className="block text-sm font-medium text-slate-700"
               >
                 Password
               </label>
-              {mode === "login" && (
-                <Link
-                  href={forgotHref}
-                  className="text-xs font-semibold text-emerald-700 transition hover:text-emerald-800 hover:underline"
+              <div className="relative mt-1.5">
+                <input
+                  id={passwordInputId}
+                  name="password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  required
+                  disabled={isBusy}
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-3.5 pr-10 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-50"
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-2.5 top-2 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
                 >
-                  Forgot password?
-                </Link>
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+
+              {password.length > 0 && (
+                <div className="mt-2">
+                  <div className="grid grid-cols-4 gap-1">
+                    {[1, 2, 3, 4].map((step) => (
+                      <div
+                        key={step}
+                        className={`h-1 rounded-full transition-colors ${
+                          passwordStrength.score >= step
+                            ? passwordStrength.barClass
+                            : "bg-slate-200"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <p className="mt-1 text-[11px] font-medium text-slate-500">
+                    {passwordStrength.label}
+                  </p>
+                </div>
               )}
             </div>
-            <div className="relative mt-1.5">
-              <input
-                id={passwordInputId}
-                name="password"
-                type={showPassword ? "text" : "password"}
-                autoComplete={
-                  mode === "register" ? "new-password" : "current-password"
-                }
-                required
-                minLength={mode === "register" ? 6 : 1}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={
-                  mode === "register" ? "Minimum 6 characters" : "Enter your password"
-                }
-                className="w-full rounded-xl border border-slate-300 py-2.5 pl-3.5 pr-10 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-              />
-              <button
-                type="button"
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                onClick={() => setShowPassword((prev) => !prev)}
-                className="absolute right-2.5 top-2 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-              >
-                {showPassword ? (
-                  <EyeOff className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
+
+            <div>
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor={confirmPasswordInputId}
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  Confirm password
+                </label>
+                {passwordsMatch && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Matches
+                  </span>
                 )}
-              </button>
+              </div>
+              <div className="relative mt-1.5">
+                <input
+                  id={confirmPasswordInputId}
+                  name="confirmPassword"
+                  type={showConfirmPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  required
+                  disabled={isBusy}
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter password"
+                  className="w-full rounded-xl border border-slate-300 py-2.5 pl-3.5 pr-10 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-50"
+                />
+                <button
+                  type="button"
+                  aria-label={
+                    showConfirmPassword ? "Hide password" : "Show password"
+                  }
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  className="absolute right-2.5 top-2 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  {showConfirmPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
             </div>
 
-            {mode === "register" && password.length > 0 && (
-              <div className="mt-2">
-                <div className="grid grid-cols-4 gap-1">
-                  {[1, 2, 3, 4].map((step) => (
-                    <div
-                      key={step}
-                      className={`h-1 rounded-full transition-colors ${
-                        passwordStrength.score >= step
-                          ? passwordStrength.barClass
-                          : "bg-slate-200"
+            {/* Optional OTP toggle */}
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5">
+              <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={verifyWithOtp}
+                  disabled={isBusy}
+                  onChange={(e) => {
+                    setVerifyWithOtp(e.target.checked);
+                    setOtpNotice(null);
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <span>Verify with Email / SMS OTP first (optional)</span>
+              </label>
+
+              {verifyWithOtp && (
+                <div className="mt-2.5 grid grid-cols-2 gap-2">
+                  {(["EMAIL", "SMS"] as const).map((ch) => (
+                    <button
+                      key={ch}
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setOtpChannel(ch)}
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                        otpChannel === ch
+                          ? "border-emerald-600 bg-white text-emerald-800 shadow-2xs"
+                          : "border-slate-200 bg-white/60 text-slate-600 hover:bg-white"
                       }`}
-                    />
+                    >
+                      {ch === "EMAIL" ? "Email OTP" : "Mobile SMS OTP"}
+                    </button>
                   ))}
                 </div>
-                <p className="mt-1 text-[11px] font-medium text-slate-500">
-                  {passwordStrength.label}
-                </p>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
 
-          <button
-            type="submit"
-            disabled={submitting || demoLoading}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-[0.99] disabled:opacity-50"
-          >
-            {submitting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <>
-                {mode === "login"
-                  ? "Sign in to Workspace"
-                  : "Create Account & Continue"}
-                <ArrowRight className="h-4 w-4" />
-              </>
-            )}
-          </button>
-        </form>
+            <button
+              type="submit"
+              disabled={isBusy}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {submitting || navigating ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {navigating
+                    ? "Opening Workspace..."
+                    : verifyWithOtp
+                      ? "Sending OTP..."
+                      : "Creating account..."}
+                </>
+              ) : (
+                <>
+                  {verifyWithOtp ? "Send Verification OTP" : "Create Account"}
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </button>
+          </form>
+        )}
 
         <div className="my-5 flex items-center gap-3">
           <div className="h-px flex-1 bg-slate-200" />
@@ -508,8 +921,8 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         <button
           type="button"
           onClick={handleDemoLogin}
-          disabled={demoLoading || submitting}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-2.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:opacity-50"
+          disabled={isBusy}
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-2.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {demoLoading ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -518,12 +931,14 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           )}
           {demoLoading
             ? "Signing in to Demo..."
-            : "Continue with Demo Account"}
+            : navigating
+              ? "Opening Workspace..."
+              : "Continue with Demo Account"}
         </button>
 
         <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
           <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-          <span>Encrypted private workspace</span>
+          <span>Encrypted database sessions · Works with or without OTP</span>
         </div>
       </div>
     </motion.div>

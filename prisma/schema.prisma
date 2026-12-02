@@ -10,14 +10,19 @@ datasource db {
 model User {
   id                  String               @id @default(cuid())
   email               String               @unique
+  mobileNumber        String?              @unique
   name                String
   passwordHash        String
+  emailVerifiedAt     DateTime?
+  mobileVerifiedAt    DateTime?
+  isActive            Boolean              @default(true)
   memberships         GroupMember[]
   createdGroups       Group[]              @relation("GroupCreator")
   createdExpenses     Expense[]            @relation("ExpenseCreator")
   settlements         Settlement[]         @relation("SettlementCreator")
   sessions            UserSession[]
   passwordResetTokens PasswordResetToken[]
+  otpChallenges       OtpChallenge[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 }
@@ -130,4 +135,32 @@ model PasswordResetToken {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+model OtpChallenge {
+  id                 String    @id @default(cuid())
+  purpose            String    // REGISTER | LOGIN | RESET_PASSWORD
+  channel            String    // EMAIL | SMS
+  target             String
+  userId             String?
+  otpHash            String
+  pendingPayloadJson String?
+  attempts           Int       @default(0)
+  maxAttempts        Int       @default(5)
+  expiresAt          DateTime
+  consumedAt         DateTime?
+  lastSentAt         DateTime  @default(now())
+  createdAt          DateTime  @default(now())
+  user               User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([target, purpose, createdAt])
+  @@index([expiresAt])
+}
+
+model OtpRateLimit {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  count       Int      @default(0)
+  windowStart DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }

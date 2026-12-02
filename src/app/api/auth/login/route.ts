@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { createUserSession, verifyPassword } from "@/lib/auth";
+import { parseAuthIdentifier } from "@/lib/auth-helpers";
+import { DomainError } from "@/lib/groups";
 import { handleApiError, parseJsonBody } from "@/lib/http";
 import { prisma } from "@/lib/prisma";
 import { loginSchema } from "@/lib/validation";
@@ -8,17 +10,32 @@ export async function POST(request: Request) {
   try {
     const body = await parseJsonBody(request);
     const data = loginSchema.parse(body);
-    const normalizedEmail = data.email.trim().toLowerCase();
+
+    let parsed: { type: "EMAIL" | "MOBILE"; normalized: string };
+    try {
+      parsed = parseAuthIdentifier(data.identifier);
+    } catch (err) {
+      throw new DomainError((err as Error).message, 400);
+    }
 
     const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-      select: { id: true, email: true, name: true, passwordHash: true },
+      where:
+        parsed.type === "EMAIL"
+          ? { email: parsed.normalized }
+          : { mobileNumber: parsed.normalized },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        passwordHash: true,
+        isActive: true,
+      },
     });
 
-    if (!user) {
+    if (!user || !user.isActive) {
       return NextResponse.json(
         {
-          error: "No account found for this email yet.",
+          error: "No account found for this email or mobile number.",
           code: "USER_NOT_FOUND",
         },
         { status: 401 },

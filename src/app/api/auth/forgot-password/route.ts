@@ -1,34 +1,89 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
+import { parseAuthIdentifier } from "@/lib/auth-helpers";
+import { DomainError } from "@/lib/groups";
 import { handleApiError, parseJsonBody } from "@/lib/http";
+import { extractClientIp, issueOtpChallenge } from "@/lib/otp";
+import { getOtpChannelAvailability } from "@/lib/otp-delivery";
 import { prisma } from "@/lib/prisma";
-import { forgotPasswordSchema } from "@/lib/validation";
+import { forgotPasswordOtpRequestSchema } from "@/lib/validation";
 
 const RESET_TTL_MINUTES = 15;
 
 export async function POST(request: Request) {
   try {
     const body = await parseJsonBody(request);
-    const data = forgotPasswordSchema.parse(body);
-    const normalizedEmail = data.email.trim().toLowerCase();
+    const data = forgotPasswordOtpRequestSchema.parse(body);
+
+    let parsed: { type: "EMAIL" | "MOBILE"; normalized: string };
+    try {
+      parsed = parseAuthIdentifier(data.identifier);
+    } catch (err) {
+      throw new DomainError((err as Error).message, 400);
+    }
 
     const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-      select: { id: true, email: true },
+      where:
+        parsed.type === "EMAIL"
+          ? { email: parsed.normalized }
+          : { mobileNumber: parsed.normalized },
+      select: { id: true, email: true, mobileNumber: true, isActive: true },
     });
 
-    if (!user) {
+    if (!user || !user.isActive) {
       return NextResponse.json(
         {
           error:
-            "No account found for this email address. Check for typos or create a new account.",
+            "No active account found for this email or mobile number. Check for typos or create a new account.",
         },
         { status: 404 },
       );
     }
 
+    const desiredChannel =
+      data.channel ?? (parsed.type === "MOBILE" ? "SMS" : "EMAIL");
+
+    const availability = getOtpChannelAvailability();
+    const channelConfigured =
+      desiredChannel === "SMS"
+        ? availability.smsConfigured
+        : availability.emailConfigured;
+
+    // Use real OTP verification when the provider is configured OR explicitly demanded
+    if (channelConfigured || data.useOtp === true) {
+      if (desiredChannel === "SMS" && !user.mobileNumber) {
+        return NextResponse.json(
+          {
+            error:
+              "No mobile number is registered on this account. Use Email instead.",
+          },
+          { status: 400 },
+        );
+      }
+
+      const target =
+        desiredChannel === "SMS" ? user.mobileNumber! : user.email;
+
+      const challenge = await issueOtpChallenge({
+        purpose: "RESET_PASSWORD",
+        channel: desiredChannel,
+        target,
+        userId: user.id,
+        clientIp: extractClientIp(request),
+      });
+
+      return NextResponse.json({
+        mode: "OTP_REQUIRED",
+        ...challenge,
+      });
+    }
+
+    // Fallback when SMTP/Resend/Twilio env vars are not set: cryptographic single-use token
     const rawToken = crypto.randomBytes(32).toString("base64url");
-    const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
+    const tokenHash = crypto
+      .createHash("sha256")
+      .update(rawToken)
+      .digest("hex");
     const expiresAt = new Date(Date.now() + RESET_TTL_MINUTES * 60 * 1000);
 
     await prisma.$transaction([
@@ -46,9 +101,12 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ok: true,
+      mode: "DIRECT_TOKEN",
       email: user.email,
       resetToken: rawToken,
       expiresInMinutes: RESET_TTL_MINUTES,
+      notice:
+        "Email/SMS OTP delivery is not configured in .env; verified session reset token issued directly.",
     });
   } catch (error) {
     return handleApiError(error);

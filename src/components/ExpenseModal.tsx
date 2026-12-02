@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Loader2, X } from "lucide-react";
+import { Calculator, Loader2, X } from "lucide-react";
 import {
   computeEqualShares,
   computeExactShares,
@@ -17,6 +17,7 @@ import {
   type SplitType,
 } from "@/lib/accounting";
 import type { GroupWorkspaceData } from "@/lib/groups";
+import { GroupCalculatorModal } from "./GroupCalculatorModal";
 
 interface ExpenseModalProps {
   groupId: string;
@@ -24,6 +25,8 @@ interface ExpenseModalProps {
   members: GroupWorkspaceData["members"];
   defaultPayerId: string;
   editingExpense: GroupWorkspaceData["expenses"][number] | null;
+  initialAmount?: string;
+  initialSplitType?: SplitType;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -34,6 +37,8 @@ export function ExpenseModal({
   members,
   defaultPayerId,
   editingExpense,
+  initialAmount,
+  initialSplitType,
   onClose,
   onSaved,
 }: ExpenseModalProps) {
@@ -41,7 +46,9 @@ export function ExpenseModal({
     editingExpense?.description ?? "",
   );
   const [amount, setAmount] = useState(
-    editingExpense ? formatCentsPlain(editingExpense.amountCents) : "",
+    editingExpense
+      ? formatCentsPlain(editingExpense.amountCents)
+      : (initialAmount ?? ""),
   );
   const [category, setCategory] = useState(
     editingExpense?.category ?? "FOOD",
@@ -55,8 +62,9 @@ export function ExpenseModal({
       : new Date().toISOString().slice(0, 10),
   );
   const [splitType, setSplitType] = useState<SplitType>(
-    (editingExpense?.splitType as SplitType) ?? "EQUAL",
+    (editingExpense?.splitType as SplitType) ?? initialSplitType ?? "EQUAL",
   );
+  const [showCalculator, setShowCalculator] = useState(false);
 
   const [participantIds, setParticipantIds] = useState<string[]>(() => {
     if (editingExpense && editingExpense.shares.length > 0) {
@@ -103,45 +111,258 @@ export function ExpenseModal({
     try {
       parsedAmountCents = parsePositiveCurrencyToCents(amount);
     } catch {
-      return { valid: false, message: "Enter a valid positive total.", map: {} as Record<string, number> };
+      return {
+        valid: false,
+        message: "Enter a valid positive total amount first.",
+        map: {} as Record<string, number>,
+        parsedAmountCents: 0,
+        allocatedCents: 0,
+        differenceCents: 0,
+        equalMinCents: 0,
+        equalMaxCents: 0,
+        equalHasRemainder: false,
+        invalidManualIds: [] as string[],
+      };
     }
 
-    try {
-      if (splitType === "EQUAL") {
+    if (splitType === "EQUAL") {
+      try {
         const shares = computeEqualShares(parsedAmountCents, participantIds);
         const map: Record<string, number> = {};
-        for (const s of shares) map[s.memberId] = s.owedCents;
-        return { valid: true, message: "Penny-exact equal split ready.", map };
+        let minCents = Infinity;
+        let maxCents = 0;
+        for (const s of shares) {
+          map[s.memberId] = s.owedCents;
+          if (s.owedCents < minCents) minCents = s.owedCents;
+          if (s.owedCents > maxCents) maxCents = s.owedCents;
+        }
+        const count = shares.length;
+        const hasRemainder = maxCents > minCents;
+        const message = hasRemainder
+          ? `Divided equally across ${count} member${count === 1 ? "" : "s"} (${formatCents(minCents, currency)}–${formatCents(maxCents, currency)}, remaining paise distributed fairly so total equals ${formatCents(parsedAmountCents, currency)}).`
+          : `Each member pays ${formatCents(minCents, currency)} (${count} member${count === 1 ? "" : "s"} = ${formatCents(parsedAmountCents, currency)}).`;
+        return {
+          valid: true,
+          message,
+          map,
+          parsedAmountCents,
+          allocatedCents: parsedAmountCents,
+          differenceCents: 0,
+          equalMinCents: minCents === Infinity ? 0 : minCents,
+          equalMaxCents: maxCents,
+          equalHasRemainder: hasRemainder,
+          invalidManualIds: [] as string[],
+        };
+      } catch (err) {
+        return {
+          valid: false,
+          message: (err as Error).message,
+          map: {} as Record<string, number>,
+          parsedAmountCents,
+          allocatedCents: 0,
+          differenceCents: parsedAmountCents,
+          equalMinCents: 0,
+          equalMaxCents: 0,
+          equalHasRemainder: false,
+          invalidManualIds: [] as string[],
+        };
+      }
+    }
+
+    if (splitType === "EXACT") {
+      const invalidManualIds: string[] = [];
+      const map: Record<string, number> = {};
+      let allocatedCents = 0;
+
+      for (const m of members) {
+        const raw = (exactValues[m.id] ?? "").trim();
+        if (raw === "") {
+          map[m.id] = 0;
+          continue;
+        }
+        try {
+          const valCents = parseCurrencyToCents(raw);
+          map[m.id] = valCents;
+          allocatedCents += valCents;
+        } catch {
+          invalidManualIds.push(m.id);
+          map[m.id] = 0;
+        }
       }
 
-      if (splitType === "EXACT") {
+      const differenceCents = parsedAmountCents - allocatedCents;
+
+      if (invalidManualIds.length > 0) {
+        return {
+          valid: false,
+          message:
+            "Enter valid non-negative numbers (up to 2 decimal places) for every member.",
+          map,
+          parsedAmountCents,
+          allocatedCents,
+          differenceCents,
+          equalMinCents: 0,
+          equalMaxCents: 0,
+          equalHasRemainder: false,
+          invalidManualIds,
+        };
+      }
+
+      if (allocatedCents <= 0) {
+        return {
+          valid: false,
+          message: `Allocate ${formatCents(parsedAmountCents, currency)} across at least one member.`,
+          map,
+          parsedAmountCents,
+          allocatedCents,
+          differenceCents,
+          equalMinCents: 0,
+          equalMaxCents: 0,
+          equalHasRemainder: false,
+          invalidManualIds,
+        };
+      }
+
+      if (differenceCents > 0) {
+        return {
+          valid: false,
+          message: `Remaining ${formatCents(differenceCents, currency)} must be allocated before saving (${formatCents(allocatedCents, currency)} of ${formatCents(parsedAmountCents, currency)} assigned).`,
+          map,
+          parsedAmountCents,
+          allocatedCents,
+          differenceCents,
+          equalMinCents: 0,
+          equalMaxCents: 0,
+          equalHasRemainder: false,
+          invalidManualIds,
+        };
+      }
+
+      if (differenceCents < 0) {
+        return {
+          valid: false,
+          message: `Distributed total exceeds the expense by ${formatCents(-differenceCents, currency)} (${formatCents(allocatedCents, currency)} vs ${formatCents(parsedAmountCents, currency)}).`,
+          map,
+          parsedAmountCents,
+          allocatedCents,
+          differenceCents,
+          equalMinCents: 0,
+          equalMaxCents: 0,
+          equalHasRemainder: false,
+          invalidManualIds,
+        };
+      }
+
+      try {
         const entries = members.map((m) => ({
           memberId: m.id,
-          owedCents: parseCurrencyToCents(exactValues[m.id] || "0"),
+          owedCents: map[m.id] ?? 0,
         }));
         const shares = computeExactShares(parsedAmountCents, entries);
-        const map: Record<string, number> = {};
-        for (const s of shares) map[s.memberId] = s.owedCents;
-        return { valid: true, message: "Exact amounts balance to 0.00 difference.", map };
+        const verifiedMap: Record<string, number> = {};
+        for (const s of shares) verifiedMap[s.memberId] = s.owedCents;
+        return {
+          valid: true,
+          message: `Manual shares match the expense total (${formatCents(parsedAmountCents, currency)}).`,
+          map: verifiedMap,
+          parsedAmountCents,
+          allocatedCents,
+          differenceCents: 0,
+          equalMinCents: 0,
+          equalMaxCents: 0,
+          equalHasRemainder: false,
+          invalidManualIds,
+        };
+      } catch (err) {
+        return {
+          valid: false,
+          message: (err as Error).message,
+          map,
+          parsedAmountCents,
+          allocatedCents,
+          differenceCents,
+          equalMinCents: 0,
+          equalMaxCents: 0,
+          equalHasRemainder: false,
+          invalidManualIds,
+        };
       }
+    }
 
-      // PERCENT
+    // PERCENT
+    try {
       const entries = members.map((m) => ({
         memberId: m.id,
-        basisPoints: Math.round((Number.parseFloat(percentValues[m.id] || "0") || 0) * 100),
+        basisPoints: Math.round(
+          (Number.parseFloat(percentValues[m.id] || "0") || 0) * 100,
+        ),
       }));
       const shares = computePercentShares(parsedAmountCents, entries);
       const map: Record<string, number> = {};
       for (const s of shares) map[s.memberId] = s.owedCents;
-      return { valid: true, message: "Percentages sum to 100.00%.", map };
+      return {
+        valid: true,
+        message: "Percentages sum to 100.00%.",
+        map,
+        parsedAmountCents,
+        allocatedCents: parsedAmountCents,
+        differenceCents: 0,
+        equalMinCents: 0,
+        equalMaxCents: 0,
+        equalHasRemainder: false,
+        invalidManualIds: [] as string[],
+      };
     } catch (err) {
       return {
         valid: false,
         message: (err as Error).message,
         map: {} as Record<string, number>,
+        parsedAmountCents,
+        allocatedCents: 0,
+        differenceCents: parsedAmountCents,
+        equalMinCents: 0,
+        equalMaxCents: 0,
+        equalHasRemainder: false,
+        invalidManualIds: [] as string[],
       };
     }
-  }, [amount, splitType, participantIds, exactValues, percentValues, members]);
+  }, [
+    amount,
+    currency,
+    splitType,
+    participantIds,
+    exactValues,
+    percentValues,
+    members,
+  ]);
+
+  function fillEqualIntoManual() {
+    let parsedCents = 0;
+    try {
+      parsedCents = parsePositiveCurrencyToCents(amount);
+    } catch {
+      return;
+    }
+    const targetIds =
+      participantIds.length > 0 ? participantIds : members.map((m) => m.id);
+    const shares = computeEqualShares(parsedCents, targetIds);
+    const next: Record<string, string> = {};
+    for (const m of members) {
+      next[m.id] = "0.00";
+    }
+    for (const s of shares) {
+      next[s.memberId] = formatCentsPlain(s.owedCents);
+    }
+    setExactValues(next);
+  }
+
+  function clearManualValues() {
+    const next: Record<string, string> = {};
+    for (const m of members) {
+      next[m.id] = "0.00";
+    }
+    setExactValues(next);
+  }
 
   function toggleParticipant(memberId: string) {
     setParticipantIds((prev) =>
@@ -273,9 +494,20 @@ export function ExpenseModal({
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="block text-sm font-medium text-slate-700">
-                Total ({currency})
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-sm font-medium text-slate-700">
+                  Total ({currency})
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowCalculator(true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                  title="Open bill calculator"
+                >
+                  <Calculator className="h-3 w-3" />
+                  Calc
+                </button>
+              </div>
               <input
                 type="text"
                 inputMode="decimal"
@@ -344,33 +576,152 @@ export function ExpenseModal({
             </div>
           </div>
 
-          {/* Split Strategy */}
+          {/* Expense Distribution Strategy */}
           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-slate-900">
-                Split Strategy
-              </span>
-              <div className="inline-flex rounded-lg bg-slate-200/70 p-0.5">
-                {(["EQUAL", "EXACT", "PERCENT"] as SplitType[]).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setSplitType(mode)}
-                    className={`rounded-md px-3 py-1 text-xs font-semibold transition ${
-                      splitType === mode
-                        ? "bg-white text-slate-900 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    {mode === "EQUAL"
-                      ? "Equal"
-                      : mode === "EXACT"
-                        ? `Exact (${currencySymbol})`
-                        : "Percent (%)"}
-                  </button>
-                ))}
+              <div>
+                <span className="text-sm font-semibold text-slate-900">
+                  Expense Distribution
+                </span>
+                <p className="text-xs text-slate-500">
+                  Switch between Equal and Manual distribution before saving
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setSplitType("PERCENT")}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  splitType === "PERCENT"
+                    ? "border-slate-900 bg-slate-900 text-white"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                By %
+              </button>
             </div>
+
+            {/* Option A vs Option B Cards */}
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setSplitType("EQUAL")}
+                className={`rounded-xl border p-3 text-left transition ${
+                  splitType === "EQUAL"
+                    ? "border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/30"
+                    : "border-slate-200 bg-white hover:border-slate-300"
+                }`}
+              >
+                <div className="text-xs font-bold text-slate-900">
+                  Equal Distribution
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600">
+                  Divide evenly with fair paise rounding
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSplitType("EXACT")}
+                className={`rounded-xl border p-3 text-left transition ${
+                  splitType === "EXACT"
+                    ? "border-emerald-500 bg-emerald-50/70 ring-1 ring-emerald-500/30"
+                    : "border-slate-200 bg-white hover:border-slate-300"
+                }`}
+              >
+                <div className="text-xs font-bold text-slate-900">
+                  Manual Distribution
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-600">
+                  Enter custom {currencySymbol} amount per member
+                </div>
+              </button>
+            </div>
+
+            {splitType === "EQUAL" && previewResult.valid && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5">
+                <span className="text-xs font-semibold text-emerald-900">
+                  Each Member Pays
+                </span>
+                <span className="text-sm font-bold text-emerald-800 tabular-nums">
+                  {previewResult.equalHasRemainder
+                    ? `${formatCents(previewResult.equalMinCents, currency)} – ${formatCents(previewResult.equalMaxCents, currency)}`
+                    : formatCents(previewResult.equalMinCents, currency)}
+                </span>
+              </div>
+            )}
+
+            {splitType === "EXACT" && (
+              <div className="mt-3 rounded-xl border border-slate-200 bg-white p-3">
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div>
+                    <div className="text-[11px] font-medium text-slate-500">
+                      Original Total
+                    </div>
+                    <div className="text-xs font-bold text-slate-900 tabular-nums">
+                      {formatCents(previewResult.parsedAmountCents, currency)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-medium text-slate-500">
+                      Distributed Total
+                    </div>
+                    <div
+                      data-testid="manual-distributed-total"
+                      className="text-xs font-bold text-slate-900 tabular-nums"
+                    >
+                      {formatCents(previewResult.allocatedCents, currency)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] font-medium text-slate-500">
+                      {previewResult.differenceCents < 0
+                        ? "Excess"
+                        : previewResult.differenceCents === 0 &&
+                            previewResult.parsedAmountCents > 0
+                          ? "Status"
+                          : "Remaining"}
+                    </div>
+                    <div
+                      data-testid="manual-difference"
+                      className={`text-xs font-bold tabular-nums ${
+                        previewResult.valid
+                          ? "text-emerald-700"
+                          : previewResult.differenceCents < 0
+                            ? "text-rose-600"
+                            : "text-amber-700"
+                      }`}
+                    >
+                      {previewResult.parsedAmountCents <= 0
+                        ? "—"
+                        : previewResult.differenceCents === 0 &&
+                            previewResult.invalidManualIds.length === 0
+                          ? "Matched ✓"
+                          : formatCents(
+                              Math.abs(previewResult.differenceCents),
+                              currency,
+                            )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-2.5 flex items-center justify-end gap-3 border-t border-slate-100 pt-2">
+                  <button
+                    type="button"
+                    onClick={fillEqualIntoManual}
+                    className="text-xs font-semibold text-emerald-700 hover:underline"
+                  >
+                    Fill equal amounts
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearManualValues}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 hover:underline"
+                  >
+                    Clear all
+                  </button>
+                </div>
+              </div>
+            )}
 
             {splitType === "PERCENT" && (
               <div className="mt-2 flex justify-end">
@@ -387,10 +738,13 @@ export function ExpenseModal({
             <div className="mt-3 space-y-2">
               {members.map((m) => {
                 const computedCents = previewResult.map[m.id] ?? 0;
+                const hasInvalidManual =
+                  splitType === "EXACT" &&
+                  previewResult.invalidManualIds.includes(m.id);
                 return (
                   <div
                     key={m.id}
-                    className="flex items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 border border-slate-200/70"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-slate-200/70 bg-white px-3 py-2"
                   >
                     {splitType === "EQUAL" ? (
                       <label className="flex flex-1 cursor-pointer items-center gap-2.5 text-sm font-medium text-slate-800">
@@ -400,7 +754,7 @@ export function ExpenseModal({
                           onChange={() => toggleParticipant(m.id)}
                           className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                         />
-                        {m.displayName}
+                        <span>{m.displayName}</span>
                       </label>
                     ) : (
                       <span className="flex-1 text-sm font-medium text-slate-800">
@@ -409,18 +763,28 @@ export function ExpenseModal({
                     )}
 
                     {splitType === "EXACT" && (
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={exactValues[m.id] ?? "0"}
-                        onChange={(e) =>
-                          setExactValues((prev) => ({
-                            ...prev,
-                            [m.id]: e.target.value,
-                          }))
-                        }
-                        className="w-28 rounded-lg border border-slate-300 px-2.5 py-1 text-right text-sm tabular-nums outline-none focus:border-emerald-500"
-                      />
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-slate-400">
+                          {currencySymbol}
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          aria-label={`Manual share for ${m.displayName}`}
+                          value={exactValues[m.id] ?? "0"}
+                          onChange={(e) =>
+                            setExactValues((prev) => ({
+                              ...prev,
+                              [m.id]: e.target.value,
+                            }))
+                          }
+                          className={`w-28 rounded-lg border px-2.5 py-1 text-right text-sm tabular-nums outline-none focus:border-emerald-500 ${
+                            hasInvalidManual
+                              ? "border-rose-400 bg-rose-50"
+                              : "border-slate-300"
+                          }`}
+                        />
+                      </div>
                     )}
 
                     {splitType === "PERCENT" && (
@@ -444,22 +808,29 @@ export function ExpenseModal({
                     )}
 
                     <span className="w-24 text-right text-xs font-semibold text-slate-700 tabular-nums">
-                      {previewResult.valid
-                        ? formatCents(computedCents, currency)
-                        : "—"}
+                      {splitType === "EXACT"
+                        ? hasInvalidManual
+                          ? "Invalid"
+                          : formatCents(computedCents, currency)
+                        : previewResult.valid
+                          ? formatCents(computedCents, currency)
+                          : "—"}
                     </span>
                   </div>
                 );
               })}
             </div>
 
-            <p
-              className={`mt-3 text-xs font-medium ${
-                previewResult.valid ? "text-emerald-700" : "text-amber-700"
+            <div
+              data-testid="split-validation-message"
+              className={`mt-3 rounded-lg border px-3 py-2 text-xs font-medium ${
+                previewResult.valid
+                  ? "border-emerald-200 bg-emerald-50/70 text-emerald-800"
+                  : "border-amber-200 bg-amber-50 text-amber-800"
               }`}
             >
               {previewResult.message}
-            </p>
+            </div>
           </div>
 
           <div className="flex justify-end gap-2.5 pt-2">
@@ -472,8 +843,8 @@ export function ExpenseModal({
             </button>
             <button
               type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              disabled={saving || !previewResult.valid}
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {saving && <Loader2 className="h-4 w-4 animate-spin" />}
               {editingExpense ? "Save Changes" : "Add Expense"}
@@ -481,6 +852,17 @@ export function ExpenseModal({
           </div>
         </form>
       </motion.div>
+
+      {showCalculator && (
+        <GroupCalculatorModal
+          currency={currency}
+          onClose={() => setShowCalculator(false)}
+          onUseAmount={(val) => {
+            setAmount(val);
+            setShowCalculator(false);
+          }}
+        />
+      )}
     </motion.div>
   );
 }

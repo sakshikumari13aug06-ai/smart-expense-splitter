@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useMemo, useState, useSyncExternalStore } from "react";
+import { useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
@@ -16,13 +16,22 @@ import {
   Scale,
 } from "lucide-react";
 import { computePasswordStrength, detectEmailTypo } from "@/lib/auth-helpers";
+import { OtpVerificationStep } from "./OtpVerificationStep";
 
 const emptySubscribe = () => () => {};
+
+interface PendingResetChallenge {
+  challengeId: string;
+  channel: "EMAIL" | "SMS";
+  maskedTarget: string;
+  expiresInSeconds: number;
+  cooldownSeconds: number;
+}
 
 export function ForgotPasswordForm() {
   const router = useRouter();
   const uid = useId();
-  const emailId = `${uid}-email`;
+  const identifierId = `${uid}-identifier`;
   const passId = `${uid}-new-password`;
   const confirmId = `${uid}-confirm-password`;
 
@@ -33,10 +42,10 @@ export function ForgotPasswordForm() {
   );
   const initialParams = useMemo(() => new URLSearchParams(searchStr), [searchStr]);
 
-  const [emailInput, setEmailInput] = useState<string | null>(null);
-  const [tokenOverride, setTokenOverride] = useState<string | null>(null);
-  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
-  const [expiresMinutes, setExpiresMinutes] = useState(15);
+  const [identifierInput, setIdentifierInput] = useState<string | null>(null);
+  const [channel, setChannel] = useState<"EMAIL" | "SMS">("EMAIL");
+  const [pendingOtp, setPendingOtp] = useState<PendingResetChallenge | null>(null);
+  const [resetToken, setResetToken] = useState<string | null>(null);
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -44,14 +53,29 @@ export function ForgotPasswordForm() {
   const [showConfirm, setShowConfirm] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const submitLockRef = useRef(false);
 
-  const email = emailInput ?? initialParams.get("email") ?? "";
-  const activeToken = tokenOverride ?? initialParams.get("token") ?? "";
-  const step: 1 | 2 | 3 = done ? 3 : activeToken ? 2 : 1;
+  const identifier =
+    identifierInput ??
+    initialParams.get("identifier") ??
+    initialParams.get("email") ??
+    "";
 
-  const emailSuggestion = useMemo(() => detectEmailTypo(email), [email]);
+  const step: 1 | 2 | 3 | 4 = done
+    ? 4
+    : resetToken
+      ? 3
+      : pendingOtp
+        ? 2
+        : 1;
+
+  const emailSuggestion = useMemo(
+    () => (identifier.includes("@") ? detectEmailTypo(identifier) : null),
+    [identifier],
+  );
   const passwordStrength = useMemo(
     () => computePasswordStrength(password),
     [password],
@@ -63,9 +87,14 @@ export function ForgotPasswordForm() {
     res: Response,
   ): Promise<{
     error?: string;
+    mode?: string;
+    notice?: string;
+    challengeId?: string;
+    channel?: "EMAIL" | "SMS";
+    maskedTarget?: string;
+    expiresInSeconds?: number;
+    cooldownSeconds?: number;
     resetToken?: string;
-    email?: string;
-    expiresInMinutes?: number;
   }> {
     const raw = await res.text();
     try {
@@ -77,48 +106,95 @@ export function ForgotPasswordForm() {
     }
   }
 
-  async function handleRequestReset(e: React.FormEvent) {
+  async function handleRequestOtp(e: React.FormEvent) {
     e.preventDefault();
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setError(null);
+    setNotice(null);
     setSubmitting(true);
 
     try {
+      const normalizedIdentifier = identifier.includes("@")
+        ? identifier.trim().toLowerCase()
+        : identifier.trim();
+      const effectiveChannel = normalizedIdentifier.includes("@") ? channel : "SMS";
       const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({
+          identifier: normalizedIdentifier,
+          channel: effectiveChannel,
+        }),
       });
       const json = await readJsonSafe(res);
-      if (!res.ok || !json.resetToken) {
-        setError(json.error ?? "Unable to generate password reset link.");
+      if (!res.ok) {
+        setError(json.error ?? "Unable to process password reset request.");
         return;
       }
 
-      setVerifiedEmail(json.email ?? email.trim().toLowerCase());
-      setExpiresMinutes(json.expiresInMinutes ?? 15);
-      setTokenOverride(json.resetToken);
+      if (json.challengeId) {
+        setPendingOtp({
+          challengeId: json.challengeId,
+          channel: json.channel ?? effectiveChannel,
+          maskedTarget: json.maskedTarget ?? identifier,
+          expiresInSeconds: json.expiresInSeconds ?? 300,
+          cooldownSeconds: json.cooldownSeconds ?? 60,
+        });
+        return;
+      }
+
+      if (json.resetToken) {
+        setNotice(
+          json.notice ??
+            "Account verified. Set your new password below.",
+        );
+        setResetToken(json.resetToken);
+        return;
+      }
+
+      setError("Unable to start password reset.");
     } catch {
       setError("Network error. Please try again.");
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   }
 
+  async function handleVerifyOtp(challengeId: string, otp: string) {
+    const res = await fetch("/api/auth/forgot-password/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ challengeId, otp }),
+    });
+    const json = await readJsonSafe(res);
+    if (!res.ok || !json.resetToken) {
+      throw new Error(json.error ?? "OTP verification failed.");
+    }
+    setNotice("OTP verified. Set your new password below.");
+    setResetToken(json.resetToken);
+    setPendingOtp(null);
+    setError(null);
+  }
+
   async function handleResetPassword(e: React.FormEvent) {
     e.preventDefault();
+    if (submitLockRef.current) return;
     setError(null);
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       const res = await fetch("/api/auth/reset-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          token: activeToken,
+          token: resetToken,
           password,
           confirmPassword,
         }),
@@ -133,6 +209,7 @@ export function ForgotPasswordForm() {
     } catch {
       setError("Network error. Please try again.");
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   }
@@ -157,15 +234,19 @@ export function ForgotPasswordForm() {
           {step === 1
             ? "Reset your password"
             : step === 2
-              ? "Choose a new password"
-              : "Password updated"}
+              ? "Verify your OTP code"
+              : step === 3
+                ? "Create a new password"
+                : "Password updated"}
         </h1>
         <p className="mt-1.5 text-sm text-slate-600">
           {step === 1
-            ? "Enter the Gmail or email linked to your SettleFlow account."
+            ? "Enter your registered email or mobile number to verify and reset your password."
             : step === 2
-              ? `Create a strong new password${verifiedEmail ? ` for ${verifiedEmail}` : ""}.`
-              : "You can now sign in with your new password."}
+              ? "Enter the verification code we sent to confirm your identity."
+              : step === 3
+                ? "Choose a strong new password for your SettleFlow account."
+                : "You can now sign in with your new password."}
         </p>
       </div>
 
@@ -185,25 +266,25 @@ export function ForgotPasswordForm() {
         </AnimatePresence>
 
         {step === 1 && (
-          <form onSubmit={handleRequestReset} className="space-y-4">
+          <form onSubmit={handleRequestOtp} className="space-y-4">
             <div>
               <label
-                htmlFor={emailId}
+                htmlFor={identifierId}
                 className="block text-sm font-medium text-slate-700"
               >
-                Registered email address
+                Registered email or mobile number
               </label>
               <div className="relative mt-1.5">
                 <Mail className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
                 <input
-                  id={emailId}
-                  name="email"
-                  type="email"
-                  autoComplete="email"
+                  id={identifierId}
+                  name="identifier"
+                  type="text"
+                  autoComplete="username"
                   required
-                  value={email}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="yourname@gmail.com"
+                  value={identifier}
+                  onChange={(e) => setIdentifierInput(e.target.value)}
+                  placeholder="you@gmail.com or +919876543210"
                   className="w-full rounded-xl border border-slate-300 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 shadow-2xs outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
                 />
               </div>
@@ -215,7 +296,7 @@ export function ForgotPasswordForm() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setEmailInput(emailSuggestion)}
+                    onClick={() => setIdentifierInput(emailSuggestion)}
                     className="font-bold text-amber-900 underline underline-offset-2 hover:text-emerald-700"
                   >
                     Fix typo
@@ -224,13 +305,38 @@ export function ForgotPasswordForm() {
               )}
             </div>
 
+            <div>
+              <span className="block text-xs font-semibold text-slate-600">
+                Send reset OTP via
+              </span>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                {(["EMAIL", "SMS"] as const).map((ch) => (
+                  <button
+                    key={ch}
+                    type="button"
+                    onClick={() => setChannel(ch)}
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      channel === ch
+                        ? "border-emerald-600 bg-emerald-50 text-emerald-800"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                    }`}
+                  >
+                    {ch === "EMAIL" ? "Email OTP" : "Mobile SMS OTP"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <button
               type="submit"
               disabled={submitting}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Checking account...
+                </>
               ) : (
                 <>
                   Continue to Reset Password
@@ -241,14 +347,27 @@ export function ForgotPasswordForm() {
           </form>
         )}
 
-        {step === 2 && (
+        {step === 2 && pendingOtp && (
+          <OtpVerificationStep
+            challengeId={pendingOtp.challengeId}
+            channel={pendingOtp.channel}
+            maskedTarget={pendingOtp.maskedTarget}
+            initialExpiresInSeconds={pendingOtp.expiresInSeconds}
+            initialCooldownSeconds={pendingOtp.cooldownSeconds}
+            submitLabel="Verify OTP"
+            onVerify={handleVerifyOtp}
+            onBack={() => {
+              setPendingOtp(null);
+              setError(null);
+            }}
+          />
+        )}
+
+        {step === 3 && (
           <form onSubmit={handleResetPassword} className="space-y-4">
             <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-900">
               <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-              <span>
-                Verified reset token issued (valid for {expiresMinutes} minutes).
-                Enter your new password below.
-              </span>
+              <span>{notice ?? "Account verified. Set your new password below."}</span>
             </div>
 
             <div>
@@ -358,7 +477,7 @@ export function ForgotPasswordForm() {
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <>
-                  Update Password
+                  Save New Password
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
@@ -366,14 +485,13 @@ export function ForgotPasswordForm() {
           </form>
         )}
 
-        {step === 3 && (
+        {step === 4 && (
           <div className="space-y-4 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-700">
               <CheckCircle2 className="h-6 w-6" />
             </div>
             <p className="text-sm font-medium text-slate-700">
-              Your password has been updated and your reset token has been
-              invalidated.
+              Your password has been updated securely.
             </p>
             <button
               type="button"

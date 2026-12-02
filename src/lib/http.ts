@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AuthError } from "./auth";
 import { DomainError } from "./groups";
+import { OtpChallengeError, OtpRateLimitError } from "./otp";
+import { OtpConfigError, OtpDeliveryError } from "./otp-delivery";
 
 export async function parseJsonBody(request: Request): Promise<unknown> {
   try {
@@ -17,6 +19,31 @@ export function handleApiError(error: unknown): NextResponse {
   }
   if (error instanceof DomainError) {
     return NextResponse.json({ error: error.message }, { status: error.status });
+  }
+  if (error instanceof OtpRateLimitError) {
+    return NextResponse.json(
+      {
+        error: error.message,
+        code: "RATE_LIMITED",
+        retryAfterSeconds: error.retryAfterSeconds,
+      },
+      {
+        status: error.status,
+        headers: { "Retry-After": String(error.retryAfterSeconds) },
+      },
+    );
+  }
+  if (error instanceof OtpChallengeError) {
+    return NextResponse.json(
+      { error: error.message, code: error.code },
+      { status: error.status },
+    );
+  }
+  if (error instanceof OtpConfigError || error instanceof OtpDeliveryError) {
+    return NextResponse.json(
+      { error: error.message, code: error.name },
+      { status: error.status },
+    );
   }
   if (error instanceof ZodError) {
     const firstIssue = error.issues[0];
