@@ -1,0 +1,74 @@
+import { Suspense } from "react";
+import { AdminLoginCard } from "@/components/AdminLoginCard";
+import { AdminPanelClient } from "@/components/AdminPanelClient";
+import { Navbar } from "@/components/Navbar";
+import { listUsersForAdmin } from "@/lib/admin";
+import { getSessionUser } from "@/lib/auth";
+
+async function AdminContent() {
+  const user = await getSessionUser();
+
+  if (!user) {
+    return (
+      <>
+        <Navbar user={null} />
+        <main className="bg-fintech-mesh flex flex-1 items-center justify-center px-4 py-12">
+          <AdminLoginCard />
+        </main>
+      </>
+    );
+  }
+
+  if (!user.isAdmin) {
+    return (
+      <>
+        <Navbar user={user} />
+        <main className="bg-fintech-mesh flex flex-1 items-center justify-center px-4 py-12">
+          <AdminLoginCard signedInNonAdminEmail={user.email} />
+        </main>
+      </>
+    );
+  }
+
+  const overview = await listUsersForAdmin();
+
+  return (
+    <>
+      <Navbar user={user} />
+      <main className="flex-1">
+        <AdminPanelClient
+          initialOverview={overview}
+          currentAdminId={user.id}
+          currentAdminEmail={user.email}
+        />
+      </main>
+    </>
+  );
+}
+
+function AdminSkeleton() {
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <div className="h-16 border-b border-slate-200 bg-white" />
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="h-9 w-64 animate-pulse rounded-lg bg-slate-200" />
+        <div className="mt-8 grid gap-4 sm:grid-cols-4">
+          <div className="h-24 animate-pulse rounded-2xl bg-white" />
+          <div className="h-24 animate-pulse rounded-2xl bg-white" />
+          <div className="h-24 animate-pulse rounded-2xl bg-white" />
+          <div className="h-24 animate-pulse rounded-2xl bg-white" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function AdminPage() {
+  return (
+    <div className="flex min-h-screen flex-col bg-slate-50">
+      <Suspense fallback={<AdminSkeleton />}>
+        <AdminContent />
+      </Suspense>
+    </div>
+  );
+}

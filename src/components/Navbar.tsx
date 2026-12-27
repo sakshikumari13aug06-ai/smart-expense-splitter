@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { LayoutDashboard, LogOut, Scale } from "lucide-react";
+import { LayoutDashboard, LogOut, Scale, ShieldCheck } from "lucide-react";
 import { DeviceAccessButton } from "./DeviceAccessModal";
 
 export interface NavbarUser {
   id: string;
   name: string;
   email: string;
+  isAdmin?: boolean;
 }
 
 export function Navbar({ user }: { user: NavbarUser | null }) {
@@ -52,11 +53,29 @@ export function Navbar({ user }: { user: NavbarUser | null }) {
                 <LayoutDashboard className="h-4 w-4" />
                 Groups
               </Link>
+              {user.isAdmin && (
+                <Link
+                  href="/admin"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-1.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                >
+                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                  Admin
+                </Link>
+              )}
             </nav>
           )}
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
+          {user?.isAdmin && (
+            <Link
+              href="/admin"
+              className="sm:hidden inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+              Admin
+            </Link>
+          )}
           <DeviceAccessButton />
           {user ? (
             <>

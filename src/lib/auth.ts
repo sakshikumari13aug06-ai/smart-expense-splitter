@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "node:crypto";
 import { cookies, headers } from "next/headers";
+import { isAdminEmail } from "./admin-config";
 import { withPostgresAuthSchemaSync } from "./db-compat";
 import { prisma } from "./prisma";
 import {
@@ -15,6 +16,20 @@ export interface SessionUser {
   id: string;
   email: string;
   name: string;
+  isAdmin: boolean;
+}
+
+export function toSessionUser(user: {
+  id: string;
+  email: string;
+  name: string;
+}): SessionUser {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    isAdmin: isAdminEmail(user.email),
+  };
 }
 
 function hashSessionToken(rawToken: string): string {
@@ -118,7 +133,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     return null;
   }
 
-  return session.user;
+  return toSessionUser(session.user);
 }
 
 export async function requireSessionUser(): Promise<SessionUser> {

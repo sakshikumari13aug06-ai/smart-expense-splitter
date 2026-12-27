@@ -47,3 +47,8 @@ env:
     secret: settleflow-smtp-pass
     availability:
       - RUNTIME
+
+  - variable: ADMIN_EMAIL
+    secret: settleflow-admin-email
+    availability:
+      - RUNTIME

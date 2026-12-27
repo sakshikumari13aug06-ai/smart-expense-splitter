@@ -68,6 +68,11 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     () => new URLSearchParams(searchStr).get("reset") === "1",
     [searchStr],
   );
+  const nextParam = useMemo(() => {
+    const raw = new URLSearchParams(searchStr).get("next");
+    return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : null;
+  }, [searchStr]);
+  const nextSuffix = nextParam ? `?next=${encodeURIComponent(nextParam)}` : "";
 
   // Shared & Login states
   const [loginMethod, setLoginMethod] = useState<"PASSWORD" | "OTP">("PASSWORD");
@@ -419,7 +424,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         {/* Route-backed Sign In / Create Account Tabs */}
         <div className="relative grid grid-cols-2 rounded-xl bg-slate-100 p-1">
           <Link
-            href="/login"
+            href={`/login${nextSuffix}`}
             className={`relative z-10 rounded-lg py-2 text-center text-xs font-bold transition ${
               mode === "login"
                 ? "bg-white text-slate-900 shadow-xs"
@@ -429,7 +434,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             Sign In
           </Link>
           <Link
-            href="/register"
+            href={`/register${nextSuffix}`}
             className={`relative z-10 rounded-lg py-2 text-center text-xs font-bold transition ${
               mode === "register"
                 ? "bg-white text-slate-900 shadow-xs"

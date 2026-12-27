@@ -1,0 +1,622 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BadgeCheck,
+  CheckCircle2,
+  Loader2,
+  Lock,
+  Mail,
+  Phone,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Users,
+  X,
+} from "lucide-react";
+import type { AdminUserRecord, AdminUsersOverview } from "@/lib/admin";
+
+type FilterMode = "ALL" | "VERIFIED" | "UNVERIFIED";
+
+function formatShortDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function getInitials(name: string): string {
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .map((part) => part[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "U"
+  );
+}
+
+function UserBadges({ user }: { user: AdminUserRecord }) {
+  const isVerified = Boolean(user.emailVerifiedAt || user.mobileVerifiedAt);
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {user.isAdmin && (
+        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+          <ShieldCheck className="h-3 w-3 text-emerald-600" />
+          Admin
+        </span>
+      )}
+      {user.isDemo && (
+        <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+          Demo
+        </span>
+      )}
+      {isVerified ? (
+        <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
+          <BadgeCheck className="h-3 w-3 text-teal-600" />
+          Verified
+        </span>
+      ) : (
+        <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+          Standard
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function AdminPanelClient({
+  initialOverview,
+  currentAdminId,
+  currentAdminEmail,
+}: {
+  initialOverview: AdminUsersOverview;
+  currentAdminId: string;
+  currentAdminEmail: string;
+}) {
+  const [overview, setOverview] = useState<AdminUsersOverview>(initialOverview);
+  const [search, setSearch] = useState("");
+  const [filterMode, setFilterMode] = useState<FilterMode>("ALL");
+  const [refreshing, setRefreshing] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<AdminUserRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+
+  const fetchUsers = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const res = await fetch("/api/admin/users", { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({
+          type: "error",
+          message: data.error ?? "Unable to refresh user directory.",
+        });
+        return;
+      }
+      setOverview({ users: data.users, stats: data.stats });
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "Network error while refreshing user directory.",
+      });
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !deleting) {
+        setDeleteTarget(null);
+      }
+    };
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [deleteTarget, deleting]);
+
+  const visibleUsers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return overview.users.filter((user) => {
+      if (
+        filterMode === "VERIFIED" &&
+        !user.emailVerifiedAt &&
+        !user.mobileVerifiedAt
+      ) {
+        return false;
+      }
+      if (
+        filterMode === "UNVERIFIED" &&
+        (user.emailVerifiedAt || user.mobileVerifiedAt)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        user.name.toLowerCase().includes(q) ||
+        user.email.toLowerCase().includes(q) ||
+        (user.mobileNumber?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [overview.users, search, filterMode]);
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/admin/users/${encodeURIComponent(deleteTarget.id)}`,
+        { method: "DELETE" },
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({
+          type: "error",
+          message: data.error ?? "Failed to remove user.",
+        });
+        setDeleteTarget(null);
+        return;
+      }
+
+      setFeedback({
+        type: "success",
+        message: `Removed ${data.deletedName} (${data.deletedEmail})${
+          data.deletedGroupsCount > 0
+            ? ` and ${data.deletedGroupsCount} owned group${
+                data.deletedGroupsCount === 1 ? "" : "s"
+              }`
+            : ""
+        }.`,
+      });
+      setDeleteTarget(null);
+      await fetchUsers();
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "Network error while removing user. Please try again.",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+      {/* Header */}
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3 }}
+        className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div>
+          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+            Admin Console · {currentAdminEmail}
+          </div>
+          <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+            User Management
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Inspect registered SettleFlow accounts, group activity, and remove
+            users safely.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={fetchUsers}
+            disabled={refreshing}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
+            />
+            Refresh
+          </button>
+          <Link
+            href="/dashboard"
+            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Groups Dashboard
+          </Link>
+        </div>
+      </motion.div>
+
+      {/* KPI Strip */}
+      <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          {
+            label: "Total Users",
+            value: overview.stats.totalUsers,
+            sub: `${overview.stats.adminUsers} admin account active`,
+            accent: "text-slate-900",
+          },
+          {
+            label: "OTP Verified",
+            value: overview.stats.verifiedUsers,
+            sub: "Verified via Gmail or SMS OTP",
+            accent: "text-emerald-700",
+          },
+          {
+            label: "Total Groups",
+            value: overview.stats.totalGroups,
+            sub: "Shared ledgers across platform",
+            accent: "text-teal-700",
+          },
+          {
+            label: "Total Expenses",
+            value: overview.stats.totalExpenses,
+            sub: "Recorded split transactions",
+            accent: "text-indigo-700",
+          },
+        ].map((card, idx) => (
+          <motion.div
+            key={card.label}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25, delay: idx * 0.05 }}
+            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs"
+          >
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              {card.label}
+            </p>
+            <p className={`mt-2 text-2xl font-bold tabular-nums ${card.accent}`}>
+              {card.value}
+            </p>
+            <p className="mt-1 text-xs text-slate-500">{card.sub}</p>
+          </motion.div>
+        ))}
+      </div>
+
+      {/* Feedback Banner */}
+      <AnimatePresence mode="wait">
+        {feedback && (
+          <motion.div
+            key={feedback.message}
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            className={`mt-6 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm font-medium ${
+              feedback.type === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-rose-200 bg-rose-50 text-rose-800"
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {feedback.type === "success" ? (
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              ) : (
+                <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+              )}
+              <span>{feedback.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              aria-label="Dismiss notification"
+              className="rounded-lg p-1 text-current/70 hover:bg-black/5"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Search & Filters */}
+      <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search users by name, email, or mobile..."
+            aria-label="Search registered users"
+            className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2 pl-10 pr-3.5 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { key: "ALL", label: "All" },
+              { key: "VERIFIED", label: "Verified" },
+              { key: "UNVERIFIED", label: "Standard" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setFilterMode(item.key)}
+              className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                filterMode === item.key
+                  ? "bg-slate-900 text-white shadow-xs"
+                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+          <span className="ml-1 inline-flex items-center gap-1 rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700">
+            <Users className="h-3.5 w-3.5" />
+            {visibleUsers.length}
+          </span>
+        </div>
+      </div>
+
+      {/* Directory */}
+      <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+        {visibleUsers.length === 0 ? (
+          <div className="px-6 py-14 text-center">
+            <Users className="mx-auto h-10 w-10 text-slate-300" />
+            <p className="mt-3 text-sm font-semibold text-slate-800">
+              No matching users found
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              Try clearing the search query or switching filter tabs.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Desktop Table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="px-5 py-3.5">User</th>
+                    <th className="px-5 py-3.5">Contact</th>
+                    <th className="px-5 py-3.5">Status</th>
+                    <th className="px-5 py-3.5">Activity</th>
+                    <th className="px-5 py-3.5">Joined</th>
+                    <th className="px-5 py-3.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleUsers.map((user) => {
+                    const isProtected =
+                      user.id === currentAdminId || user.isAdmin;
+                    return (
+                      <tr
+                        key={user.id}
+                        className="transition hover:bg-slate-50/80"
+                      >
+                        <td className="px-5 py-4">
+                          <div className="flex items-center gap-3">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
+                              {getInitials(user.name)}
+                            </div>
+                            <div>
+                              <p className="font-semibold text-slate-900">
+                                {user.name}
+                              </p>
+                              <p className="text-xs text-slate-400">
+                                ID: {user.id.slice(0, 10)}…
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-5 py-4">
+                          <div className="space-y-0.5 text-xs">
+                            <p className="flex items-center gap-1.5 font-medium text-slate-700">
+                              <Mail className="h-3.5 w-3.5 text-slate-400" />
+                              {user.email}
+                            </p>
+                            {user.mobileNumber && (
+                              <p className="flex items-center gap-1.5 text-slate-500">
+                                <Phone className="h-3.5 w-3.5 text-slate-400" />
+                                {user.mobileNumber}
+                              </p>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-5 py-4">
+                          <UserBadges user={user} />
+                        </td>
+                        <td className="px-5 py-4 text-xs text-slate-600 tabular-nums">
+                          {user.counts.memberships} groups ·{" "}
+                          {user.counts.createdExpenses} expenses
+                        </td>
+                        <td className="px-5 py-4 text-xs text-slate-500 tabular-nums">
+                          {formatShortDate(user.createdAt)}
+                        </td>
+                        <td className="px-5 py-4 text-right">
+                          {isProtected ? (
+                            <span
+                              title="Administrator account is protected"
+                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-400"
+                            >
+                              <Lock className="h-3.5 w-3.5" />
+                              Protected
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(user)}
+                              aria-label={`Remove ${user.email}`}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Remove
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card Stack */}
+            <div className="divide-y divide-slate-100 md:hidden">
+              {visibleUsers.map((user) => {
+                const isProtected = user.id === currentAdminId || user.isAdmin;
+                return (
+                  <div key={user.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
+                          {getInitials(user.name)}
+                        </div>
+                        <div>
+                          <p className="font-semibold text-slate-900">
+                            {user.name}
+                          </p>
+                          <p className="text-xs text-slate-600">{user.email}</p>
+                          {user.mobileNumber && (
+                            <p className="text-xs text-slate-500">
+                              {user.mobileNumber}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <UserBadges user={user} />
+                    </div>
+
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <span>
+                        {user.counts.memberships} groups ·{" "}
+                        {user.counts.createdExpenses} expenses · Joined{" "}
+                        {formatShortDate(user.createdAt)}
+                      </span>
+                      {isProtected ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-slate-400">
+                          <Lock className="h-3 w-3" />
+                          Protected
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(user)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Delete Confirmation Modal */}
+      <AnimatePresence>
+        {deleteTarget && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => {
+              if (!deleting) setDeleteTarget(null);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+          >
+            <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="confirm-remove-user-title"
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                  aria-label="Close confirmation modal"
+                  className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <h2
+                id="confirm-remove-user-title"
+                className="mt-4 text-lg font-bold text-slate-900"
+              >
+                Remove user account?
+              </h2>
+              <p className="mt-1.5 text-sm text-slate-600">
+                You are about to permanently remove{" "}
+                <strong className="text-slate-900">{deleteTarget.name}</strong>{" "}
+                (<span className="font-medium">{deleteTarget.email}</span>).
+              </p>
+
+              <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600 space-y-1">
+                <p>
+                  • Signs out all active sessions and deletes login credentials.
+                </p>
+                <p>
+                  • Deletes{" "}
+                  <strong>{deleteTarget.counts.createdGroups}</strong> group
+                  {deleteTarget.counts.createdGroups === 1 ? "" : "s"} created
+                  by this user.
+                </p>
+                <p>
+                  • Safely unlinks this user from other members&apos; shared
+                  groups without corrupting balances.
+                </p>
+              </div>
+
+              <div className="mt-6 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setDeleteTarget(null)}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={handleConfirmDelete}
+                  className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700 disabled:opacity-60"
+                >
+                  {deleting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Removing...
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="h-4 w-4" />
+                      Remove User
+                    </>
+                  )}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

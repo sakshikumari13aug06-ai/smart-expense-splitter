@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createUserSession } from "@/lib/auth";
+import { createUserSession, toSessionUser } from "@/lib/auth";
 import { withPostgresAuthSchemaSync } from "@/lib/db-compat";
 import { handleApiError, parseJsonBody } from "@/lib/http";
 import { extractClientIp, verifyOtpChallenge } from "@/lib/otp";
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
       await createUserSession(user.id);
 
       return NextResponse.json({
-        user: { id: user.id, email: user.email, name: user.name },
+        user: toSessionUser(user),
       });
     });
   } catch (error) {

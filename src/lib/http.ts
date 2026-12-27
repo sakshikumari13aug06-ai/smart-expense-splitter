@@ -14,6 +14,13 @@ export async function parseJsonBody(request: Request): Promise<unknown> {
 }
 
 export function handleApiError(error: unknown): NextResponse {
+  const errObj = error as { code?: string; name?: string; message?: string; digest?: string };
+  if (
+    errObj?.digest === "HANGING_PROMISE_REJECTION" ||
+    (typeof errObj?.digest === "string" && errObj.digest.startsWith("NEXT_"))
+  ) {
+    throw error;
+  }
   if (error instanceof AuthError) {
     return NextResponse.json({ error: error.message }, { status: error.status });
   }
@@ -56,7 +63,6 @@ export function handleApiError(error: unknown): NextResponse {
     );
   }
 
-  const errObj = error as { code?: string; name?: string; message?: string };
   if (errObj?.code === "P2021") {
     return NextResponse.json(
       { error: "Database tables are not initialized. Run prisma db push." },

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createUserSession, verifyPassword } from "@/lib/auth";
+import { createUserSession, toSessionUser, verifyPassword } from "@/lib/auth";
 import { parseAuthIdentifier } from "@/lib/auth-helpers";
 import { withPostgresAuthSchemaSync } from "@/lib/db-compat";
 import { DomainError } from "@/lib/groups";
@@ -76,7 +76,7 @@ export async function POST(request: Request) {
         });
       }
 
-      const sessionUser = { id: user.id, email: user.email, name: user.name };
+      const sessionUser = toSessionUser(user);
       await createUserSession(user.id);
 
       return NextResponse.json({ user: sessionUser });
