@@ -144,11 +144,28 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     }
   }
 
-  function completeAuthRedirect() {
+  async function completeAuthRedirect(): Promise<boolean> {
+    try {
+      const meRes = await fetch("/api/auth/me", {
+        cache: "no-store",
+        credentials: "same-origin",
+      });
+      if (!meRes.ok) {
+        setError(
+          "Your browser did not save the session cookie. Please allow cookies for this site and try again.",
+        );
+        return false;
+      }
+    } catch {
+      setError("Network error verifying your session. Please try again.");
+      return false;
+    }
+
     setNavigating(true);
     const target = getSafeNextPath();
     router.replace(target);
     router.refresh();
+    return true;
   }
 
   async function handlePasswordLogin(e: React.FormEvent) {
@@ -190,9 +207,8 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         return;
       }
 
-      succeeded = true;
       setPassword("");
-      completeAuthRedirect();
+      succeeded = await completeAuthRedirect();
     } catch {
       setError("Network error. Please try again.");
     } finally {
@@ -259,7 +275,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     if (!res.ok) {
       throw new Error(json.error ?? "Invalid OTP code.");
     }
-    completeAuthRedirect();
+    const ok = await completeAuthRedirect();
+    if (!ok) {
+      throw new Error("Session could not be verified. Please allow cookies and try again.");
+    }
   }
 
   async function handleRegisterSubmit(e: React.FormEvent) {
@@ -308,12 +327,11 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         return;
       }
 
-      succeeded = true;
       setPassword("");
       setConfirmPassword("");
-      completeAuthRedirect();
+      succeeded = await completeAuthRedirect();
     } catch {
-      setError("Network error requesting verification OTP.");
+      setError("Network error while creating your account.");
     } finally {
       if (!succeeded) {
         submitLockRef.current = false;
@@ -334,7 +352,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     }
     setPassword("");
     setConfirmPassword("");
-    completeAuthRedirect();
+    const ok = await completeAuthRedirect();
+    if (!ok) {
+      throw new Error("Session could not be verified. Please allow cookies and try again.");
+    }
   }
 
   async function handleDemoLogin() {
@@ -350,9 +371,8 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         setError(json.error ?? "Unable to sign into demo account.");
         return;
       }
-      succeeded = true;
       setPassword("");
-      completeAuthRedirect();
+      succeeded = await completeAuthRedirect();
     } catch {
       setError("Network error while launching demo.");
     } finally {

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createUserSession } from "@/lib/auth";
+import { withPostgresAuthSchemaSync } from "@/lib/db-compat";
 import { handleApiError, parseJsonBody } from "@/lib/http";
 import { extractClientIp, verifyOtpChallenge } from "@/lib/otp";
 import { prisma } from "@/lib/prisma";
@@ -17,55 +18,57 @@ export async function POST(request: Request) {
     const body = await parseJsonBody(request);
     const data = otpVerifyChallengeSchema.parse(body);
 
-    const challenge = await verifyOtpChallenge({
-      challengeId: data.challengeId,
-      otp: data.otp,
-      expectedPurpose: "REGISTER",
-      clientIp: extractClientIp(request),
-    });
-
-    if (!challenge.pendingPayloadJson) {
-      return NextResponse.json(
-        { error: "Registration details missing. Please sign up again." },
-        { status: 400 },
-      );
-    }
-
-    const pending = JSON.parse(
-      challenge.pendingPayloadJson,
-    ) as PendingRegistration;
-    const now = new Date();
-
-    let user: { id: string; email: string; name: string };
-    try {
-      user = await prisma.user.create({
-        data: {
-          name: pending.name,
-          email: pending.email,
-          mobileNumber: pending.mobileNumber,
-          passwordHash: pending.passwordHash,
-          emailVerifiedAt: challenge.channel === "EMAIL" ? now : null,
-          mobileVerifiedAt: challenge.channel === "SMS" ? now : null,
-          isActive: true,
-        },
-        select: { id: true, email: true, name: true },
+    return await withPostgresAuthSchemaSync(async () => {
+      const challenge = await verifyOtpChallenge({
+        challengeId: data.challengeId,
+        otp: data.otp,
+        expectedPurpose: "REGISTER",
+        clientIp: extractClientIp(request),
       });
-    } catch (err) {
-      if ((err as { code?: string })?.code === "P2002") {
+
+      if (!challenge.pendingPayloadJson) {
         return NextResponse.json(
-          {
-            error:
-              "An account with this email or mobile number already exists.",
-          },
-          { status: 409 },
+          { error: "Registration details missing. Please sign up again." },
+          { status: 400 },
         );
       }
-      throw err;
-    }
 
-    await createUserSession(user.id);
+      const pending = JSON.parse(
+        challenge.pendingPayloadJson,
+      ) as PendingRegistration;
+      const now = new Date();
 
-    return NextResponse.json({ user }, { status: 201 });
+      let user: { id: string; email: string; name: string };
+      try {
+        user = await prisma.user.create({
+          data: {
+            name: pending.name,
+            email: pending.email,
+            mobileNumber: pending.mobileNumber,
+            passwordHash: pending.passwordHash,
+            emailVerifiedAt: challenge.channel === "EMAIL" ? now : null,
+            mobileVerifiedAt: challenge.channel === "SMS" ? now : null,
+            isActive: true,
+          },
+          select: { id: true, email: true, name: true },
+        });
+      } catch (err) {
+        if ((err as { code?: string })?.code === "P2002") {
+          return NextResponse.json(
+            {
+              error:
+                "An account with this email or mobile number already exists.",
+            },
+            { status: 409 },
+          );
+        }
+        throw err;
+      }
+
+      await createUserSession(user.id);
+
+      return NextResponse.json({ user }, { status: 201 });
+    });
   } catch (error) {
     return handleApiError(error);
   }

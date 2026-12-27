@@ -1,0 +1,113 @@
+import "server-only";
+import { prisma } from "./prisma";
+
+let postgresSyncPromise: Promise<void> | null = null;
+
+function isPostgresRuntime(): boolean {
+  const url =
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_PRISMA_URL ||
+    process.env.POSTGRES_URL ||
+    "";
+  return url.startsWith("postgresql://") || url.startsWith("postgres://");
+}
+
+function isMissingSchemaError(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code;
+  return code === "P2021" || code === "P2022";
+}
+
+async function runIdempotentPostgresAuthDdl(): Promise<void> {
+  const statements = [
+    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mobileNumber" TEXT`,
+    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "emailVerifiedAt" TIMESTAMP(3)`,
+    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mobileVerifiedAt" TIMESTAMP(3)`,
+    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "User_mobileNumber_key" ON "User"("mobileNumber")`,
+    `CREATE TABLE IF NOT EXISTS "UserSession" (
+      "id" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "tokenHash" TEXT NOT NULL,
+      "expiresAt" TIMESTAMP(3) NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "UserSession_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "UserSession_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "UserSession_tokenHash_key" ON "UserSession"("tokenHash")`,
+    `CREATE INDEX IF NOT EXISTS "UserSession_userId_idx" ON "UserSession"("userId")`,
+    `CREATE INDEX IF NOT EXISTS "UserSession_expiresAt_idx" ON "UserSession"("expiresAt")`,
+    `CREATE TABLE IF NOT EXISTS "PasswordResetToken" (
+      "id" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "tokenHash" TEXT NOT NULL,
+      "expiresAt" TIMESTAMP(3) NOT NULL,
+      "usedAt" TIMESTAMP(3),
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "PasswordResetToken_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "PasswordResetToken_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "PasswordResetToken_tokenHash_key" ON "PasswordResetToken"("tokenHash")`,
+    `CREATE INDEX IF NOT EXISTS "PasswordResetToken_userId_idx" ON "PasswordResetToken"("userId")`,
+    `CREATE TABLE IF NOT EXISTS "OtpChallenge" (
+      "id" TEXT NOT NULL,
+      "purpose" TEXT NOT NULL,
+      "channel" TEXT NOT NULL,
+      "target" TEXT NOT NULL,
+      "userId" TEXT,
+      "otpHash" TEXT NOT NULL,
+      "pendingPayloadJson" TEXT,
+      "attempts" INTEGER NOT NULL DEFAULT 0,
+      "maxAttempts" INTEGER NOT NULL DEFAULT 5,
+      "expiresAt" TIMESTAMP(3) NOT NULL,
+      "consumedAt" TIMESTAMP(3),
+      "lastSentAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "OtpChallenge_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "OtpChallenge_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS "OtpChallenge_target_purpose_createdAt_idx" ON "OtpChallenge"("target", "purpose", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "OtpChallenge_expiresAt_idx" ON "OtpChallenge"("expiresAt")`,
+    `CREATE TABLE IF NOT EXISTS "OtpRateLimit" (
+      "id" TEXT NOT NULL,
+      "key" TEXT NOT NULL,
+      "count" INTEGER NOT NULL DEFAULT 0,
+      "windowStart" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "OtpRateLimit_pkey" PRIMARY KEY ("id")
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "OtpRateLimit_key_key" ON "OtpRateLimit"("key")`,
+  ];
+
+  for (const sql of statements) {
+    await prisma.$executeRawUnsafe(sql);
+  }
+}
+
+export async function ensurePostgresAuthSchema(): Promise<void> {
+  if (!isPostgresRuntime()) return;
+  if (!postgresSyncPromise) {
+    postgresSyncPromise = runIdempotentPostgresAuthDdl().catch((err) => {
+      postgresSyncPromise = null;
+      throw err;
+    });
+  }
+  await postgresSyncPromise;
+}
+
+/**
+ * Automatically adds newly introduced auth/OTP columns & tables on PostgreSQL if a pooled
+ * production deploy skipped `prisma db push`, then retries the query once transparently.
+ */
+export async function withPostgresAuthSchemaSync<T>(
+  operation: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (isPostgresRuntime() && isMissingSchemaError(error)) {
+      await ensurePostgresAuthSchema();
+      return await operation();
+    }
+    throw error;
+  }
+}

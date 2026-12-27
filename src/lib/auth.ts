@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { withPostgresAuthSchemaSync } from "./db-compat";
 import { prisma } from "./prisma";
 import {
   SESSION_COOKIE_NAME,
@@ -20,24 +21,58 @@ function hashSessionToken(rawToken: string): string {
   return crypto.createHash("sha256").update(rawToken).digest("hex");
 }
 
+async function shouldUseSecureCookie(): Promise<boolean> {
+  const reqHeaders = await headers();
+  const forwardedProto = reqHeaders
+    .get("x-forwarded-proto")
+    ?.split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  if (forwardedProto) {
+    return forwardedProto === "https";
+  }
+
+  const hostHeader = (
+    reqHeaders.get("x-forwarded-host") ||
+    reqHeaders.get("host") ||
+    ""
+  ).toLowerCase();
+  const hostname = hostHeader.split(":")[0] ?? "";
+  const isLocalOrLan =
+    !hostname ||
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname) ||
+    hostname.endsWith(".local");
+
+  return process.env.NODE_ENV === "production" && !isLocalOrLan;
+}
+
 export async function createUserSession(userId: string): Promise<void> {
   const rawToken = crypto.randomBytes(32).toString("base64url");
   const tokenHash = hashSessionToken(rawToken);
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
 
-  await prisma.userSession.create({
-    data: {
-      userId,
-      tokenHash,
-      expiresAt,
-    },
-  });
+  await withPostgresAuthSchemaSync(() =>
+    prisma.userSession.create({
+      data: {
+        userId,
+        tokenHash,
+        expiresAt,
+      },
+    }),
+  );
 
-  const store = await cookies();
+  const [store, secure] = await Promise.all([
+    cookies(),
+    shouldUseSecureCookie(),
+  ]);
+
   store.set(SESSION_COOKIE_NAME, rawToken, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure,
     path: "/",
     maxAge: SESSION_TTL_SECONDS,
   });
@@ -61,16 +96,18 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   if (!rawToken || rawToken.length < 32) return null;
 
   const tokenHash = hashSessionToken(rawToken);
-  const session = await prisma.userSession.findUnique({
-    where: { tokenHash },
-    select: {
-      id: true,
-      expiresAt: true,
-      user: {
-        select: { id: true, email: true, name: true },
+  const session = await withPostgresAuthSchemaSync(() =>
+    prisma.userSession.findUnique({
+      where: { tokenHash },
+      select: {
+        id: true,
+        expiresAt: true,
+        user: {
+          select: { id: true, email: true, name: true },
+        },
       },
-    },
-  });
+    }),
+  );
 
   if (!session) return null;
 

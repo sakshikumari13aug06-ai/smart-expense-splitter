@@ -63,6 +63,12 @@ export function handleApiError(error: unknown): NextResponse {
       { status: 500 },
     );
   }
+  if (errObj?.code === "P2022") {
+    return NextResponse.json(
+      { error: "Database schema columns are out of sync. Run prisma db push." },
+      { status: 500 },
+    );
+  }
   if (errObj?.code === "P1001" || errObj?.code === "P1000") {
     return NextResponse.json(
       { error: "Unable to connect to the database. Check DATABASE_URL." },
