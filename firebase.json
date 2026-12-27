@@ -1,0 +1,16 @@
+{
+  "apphosting": {
+    "backendId": "settleflow-web",
+    "rootDir": "/",
+    "ignore": [
+      "node_modules",
+      ".git",
+      ".next",
+      ".vercel",
+      ".env*",
+      "prisma/*.db",
+      "firebase-debug.log",
+      "firebase-debug.*.log"
+    ]
+  }
+}

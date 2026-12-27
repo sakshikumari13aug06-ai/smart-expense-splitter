@@ -3,6 +3,8 @@ import { createUserSession, verifyPassword } from "@/lib/auth";
 import { parseAuthIdentifier } from "@/lib/auth-helpers";
 import { DomainError } from "@/lib/groups";
 import { handleApiError, parseJsonBody } from "@/lib/http";
+import { extractClientIp, issueOtpChallenge } from "@/lib/otp";
+import { getOtpChannelAvailability } from "@/lib/otp-delivery";
 import { prisma } from "@/lib/prisma";
 import { loginSchema } from "@/lib/validation";
 
@@ -53,6 +55,24 @@ export async function POST(request: Request) {
       );
     }
 
+    // Automatically require server-verified Gmail OTP whenever email OTP delivery is configured
+    const { emailConfigured } = getOtpChannelAvailability();
+    if (emailConfigured) {
+      const challenge = await issueOtpChallenge({
+        purpose: "LOGIN",
+        channel: "EMAIL",
+        target: user.email,
+        userId: user.id,
+        clientIp: extractClientIp(request),
+      });
+
+      return NextResponse.json({
+        mode: "OTP_REQUIRED",
+        ...challenge,
+      });
+    }
+
+    // Fallback when SMTP/Resend env vars are not configured yet: standard verified session
     const sessionUser = { id: user.id, email: user.email, name: user.name };
     await createUserSession(user.id);
 

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -80,12 +81,12 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [mobileNumber, setMobileNumber] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [verifyWithOtp, setVerifyWithOtp] = useState(false);
   const [otpChannel, setOtpChannel] = useState<"EMAIL" | "SMS">("EMAIL");
 
-  // Optional OTP challenge step
+  // Server OTP availability & challenge step
   const [pendingOtp, setPendingOtp] = useState<PendingOtpChallenge | null>(null);
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
+  const [emailOtpActive, setEmailOtpActive] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -93,6 +94,21 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [navigating, setNavigating] = useState(false);
 
   const isBusy = submitting || demoLoading || navigating;
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/auth/providers")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.emailConfigured === "boolean") {
+          setEmailOtpActive(data.emailConfigured);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const emailToCheck = mode === "register" ? email : identifier;
   const emailSuggestion = useMemo(
@@ -140,7 +156,6 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     if (submitLockRef.current || navigating) return;
     submitLockRef.current = true;
     setError(null);
-    setOtpNotice(null);
     setSubmitting(true);
 
     let succeeded = false;
@@ -160,6 +175,18 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       const json = await readJsonSafe(res);
       if (!res.ok) {
         setError(json.error ?? "Sign in failed.");
+        return;
+      }
+
+      if (json.challengeId) {
+        setPassword("");
+        setPendingOtp({
+          challengeId: json.challengeId,
+          channel: json.channel ?? "EMAIL",
+          maskedTarget: json.maskedTarget ?? normalizedIdentifier,
+          expiresInSeconds: json.expiresInSeconds ?? 300,
+          cooldownSeconds: json.cooldownSeconds ?? 60,
+        });
         return;
       }
 
@@ -199,7 +226,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       if (res.status === 503) {
         setOtpNotice(
           json.error ??
-            "Optional OTP delivery is not configured on this server. Sign in with your email and password instead.",
+            "OTP email/SMS delivery is not configured yet. Sign in with your email & password instead.",
         );
         return;
       }
@@ -235,11 +262,11 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     completeAuthRedirect();
   }
 
-  async function submitRegistration(forceOtp: boolean) {
+  async function handleRegisterSubmit(e: React.FormEvent) {
+    e.preventDefault();
     if (submitLockRef.current || navigating) return;
     submitLockRef.current = true;
     setError(null);
-    setOtpNotice(null);
 
     if (password !== confirmPassword) {
       submitLockRef.current = false;
@@ -260,22 +287,13 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           mobileNumber: mobileNumber.trim() || undefined,
           password,
           confirmPassword,
-          verifyWithOtp: forceOtp,
           channel: otpChannel,
         }),
       });
       const json = await readJsonSafe(res);
 
-      if (res.status === 503 && forceOtp) {
-        setOtpNotice(
-          `${json.error ?? "Optional OTP delivery is not configured yet."} Uncheck OTP or click Create Account directly to finish signing up without OTP.`,
-        );
-        setVerifyWithOtp(false);
-        return;
-      }
-
       if (!res.ok) {
-        setError(json.error ?? "Unable to create account.");
+        setError(json.error ?? "Unable to start verification.");
         return;
       }
 
@@ -295,18 +313,13 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       setConfirmPassword("");
       completeAuthRedirect();
     } catch {
-      setError("Network error while creating your account.");
+      setError("Network error requesting verification OTP.");
     } finally {
       if (!succeeded) {
         submitLockRef.current = false;
         setSubmitting(false);
       }
     }
-  }
-
-  async function handleRegisterSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    await submitRegistration(verifyWithOtp);
   }
 
   async function handleVerifyRegisterOtp(challengeId: string, otp: string) {
@@ -328,7 +341,6 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     if (submitLockRef.current || navigating) return;
     submitLockRef.current = true;
     setError(null);
-    setOtpNotice(null);
     setDemoLoading(true);
     let succeeded = false;
     try {
@@ -429,6 +441,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           )}
         </AnimatePresence>
 
+        {/* STEP 2: OTP Verification View */}
         {otpNotice && (
           <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-900">
             <div className="flex items-start gap-2">
@@ -452,7 +465,6 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           </div>
         )}
 
-        {/* STEP 2: Optional OTP Verification View */}
         {pendingOtp ? (
           <div className="mt-5">
             <OtpVerificationStep
@@ -487,7 +499,6 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 onClick={() => {
                   setLoginMethod("PASSWORD");
                   setError(null);
-                  setOtpNotice(null);
                 }}
                 className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
                   loginMethod === "PASSWORD"
@@ -496,7 +507,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 }`}
               >
                 <KeyRound className="h-3.5 w-3.5" />
-                Password
+                {emailOtpActive ? "Password + OTP" : "Password"}
               </button>
               <button
                 type="button"
@@ -513,7 +524,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 }`}
               >
                 <Smartphone className="h-3.5 w-3.5" />
-                OTP Login (Optional)
+                {emailOtpActive ? "OTP Only" : "OTP Login (Optional)"}
               </button>
             </div>
 
@@ -642,14 +653,16 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                     <Loader2 className="h-4 w-4 animate-spin" />
                     {navigating
                       ? "Opening Workspace..."
-                      : loginMethod === "PASSWORD"
+                      : loginMethod === "PASSWORD" && !emailOtpActive
                         ? "Signing in..."
-                        : "Sending OTP..."}
+                        : "Sending Login OTP..."}
                   </>
                 ) : (
                   <>
                     {loginMethod === "PASSWORD"
-                      ? "Sign in to Workspace"
+                      ? emailOtpActive
+                        ? "Verify & Send Login OTP"
+                        : "Sign in to Workspace"
                       : "Send Login OTP"}
                     <ArrowRight className="h-4 w-4" />
                   </>
@@ -849,24 +862,12 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               </div>
             </div>
 
-            {/* Optional OTP toggle */}
-            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5">
-              <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={verifyWithOtp}
-                  disabled={isBusy}
-                  onChange={(e) => {
-                    setVerifyWithOtp(e.target.checked);
-                    setOtpNotice(null);
-                  }}
-                  className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                />
-                <span>Verify with Email / SMS OTP first (optional)</span>
-              </label>
-
-              {verifyWithOtp && (
-                <div className="mt-2.5 grid grid-cols-2 gap-2">
+            {emailOtpActive && (
+              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3.5 py-2.5">
+                <p className="text-xs font-semibold text-emerald-900">
+                  Server OTP verification required on every sign up
+                </p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
                   {(["EMAIL", "SMS"] as const).map((ch) => (
                     <button
                       key={ch}
@@ -876,15 +877,15 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                       className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
                         otpChannel === ch
                           ? "border-emerald-600 bg-white text-emerald-800 shadow-2xs"
-                          : "border-slate-200 bg-white/60 text-slate-600 hover:bg-white"
+                          : "border-slate-200 bg-white/70 text-slate-600 hover:bg-white"
                       }`}
                     >
-                      {ch === "EMAIL" ? "Email OTP" : "Mobile SMS OTP"}
+                      {ch === "EMAIL" ? "Gmail / Email OTP" : "Mobile SMS OTP"}
                     </button>
                   ))}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             <button
               type="submit"
@@ -896,13 +897,13 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                   <Loader2 className="h-4 w-4 animate-spin" />
                   {navigating
                     ? "Opening Workspace..."
-                    : verifyWithOtp
-                      ? "Sending OTP..."
+                    : emailOtpActive
+                      ? "Sending Verification OTP..."
                       : "Creating account..."}
                 </>
               ) : (
                 <>
-                  {verifyWithOtp ? "Send Verification OTP" : "Create Account"}
+                  {emailOtpActive ? "Send Verification OTP" : "Create Account"}
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
@@ -938,7 +939,11 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
 
         <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
           <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-          <span>Encrypted database sessions · Works with or without OTP</span>
+          <span>
+            {emailOtpActive
+              ? "Server-verified Gmail OTP · Encrypted database sessions"
+              : "Encrypted database sessions · Works with or without OTP"}
+          </span>
         </div>
       </div>
     </motion.div>

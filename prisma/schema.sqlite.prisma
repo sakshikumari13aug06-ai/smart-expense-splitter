@@ -104,7 +104,7 @@ model Settlement {
   note            String?
   settledAt       DateTime    @default(now())
   createdByUserId String
-  createdAt       DateTime      @default(now())
+  createdAt       DateTime    @default(now())
   group           Group       @relation(fields: [groupId], references: [id], onDelete: Cascade)
   fromMember      GroupMember @relation("SettlementSender", fields: [fromMemberId], references: [id], onDelete: Restrict)
   toMember        GroupMember @relation("SettlementReceiver", fields: [toMemberId], references: [id], onDelete: Restrict)

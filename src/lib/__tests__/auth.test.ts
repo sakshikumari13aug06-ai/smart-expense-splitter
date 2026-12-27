@@ -69,7 +69,7 @@ describe("Email typo detection and password strength", () => {
     });
     expect(parsedReg.email).toBe("aarav@gmail.com");
     expect(parsedReg.mobileNumber).toBeNull();
-    expect(parsedReg.verifyWithOtp).toBe(false);
+    expect(parsedReg.channel).toBe("EMAIL");
 
     expect(maskTarget("EMAIL", "sakshi@gmail.com")).toBe("sa***@gmail.com");
     expect(maskTarget("SMS", "+919876543210")).toBe("+91******3210");

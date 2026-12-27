@@ -34,7 +34,7 @@ export const registerRequestOtpSchema = z
       .min(6, "Password must be at least 6 characters")
       .max(128),
     confirmPassword: z.string().optional(),
-    verifyWithOtp: z.boolean().optional().default(false),
+    verifyWithOtp: z.boolean().optional(),
     channel: z.enum(["EMAIL", "SMS"]).optional().default("EMAIL"),
   })
   .superRefine((data, ctx) => {

@@ -35,16 +35,19 @@ export function getOtpChannelAvailability(): {
   smsConfigured: boolean;
 } {
   const hasResend = Boolean(
-    process.env.RESEND_API_KEY &&
-      (process.env.RESEND_FROM_EMAIL || process.env.EMAIL_FROM),
+    process.env.RESEND_API_KEY?.trim() &&
+      (process.env.RESEND_FROM_EMAIL?.trim() || process.env.EMAIL_FROM?.trim()),
   );
   const hasSmtp = Boolean(
-    process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS,
+    process.env.SMTP_HOST?.trim() &&
+      process.env.SMTP_USER?.trim() &&
+      process.env.SMTP_PASS?.trim(),
   );
   const hasTwilio = Boolean(
-    process.env.TWILIO_ACCOUNT_SID &&
-      process.env.TWILIO_AUTH_TOKEN &&
-      (process.env.TWILIO_FROM_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID),
+    process.env.TWILIO_ACCOUNT_SID?.trim() &&
+      process.env.TWILIO_AUTH_TOKEN?.trim() &&
+      (process.env.TWILIO_FROM_NUMBER?.trim() ||
+        process.env.TWILIO_MESSAGING_SERVICE_SID?.trim()),
   );
 
   return {
@@ -124,17 +127,24 @@ async function sendEmailViaResend(payload: SendOtpPayload): Promise<void> {
 }
 
 async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
-  const host = process.env.SMTP_HOST;
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
-  const port = Number.parseInt(process.env.SMTP_PORT || "587", 10);
+  const host = (process.env.SMTP_HOST || "").trim();
+  const user = (process.env.SMTP_USER || "").trim();
+  const rawPass = (process.env.SMTP_PASS || "").trim();
+  const pass = host.toLowerCase().includes("gmail")
+    ? rawPass.replace(/\s+/g, "")
+    : rawPass;
+  const port = Number.parseInt((process.env.SMTP_PORT || "587").trim(), 10);
   const secure =
-    process.env.SMTP_SECURE === "true" || (!Number.isNaN(port) && port === 465);
-  const from = process.env.SMTP_FROM || process.env.EMAIL_FROM || user;
+    process.env.SMTP_SECURE?.trim() === "true" ||
+    (!Number.isNaN(port) && port === 465);
+  const from =
+    process.env.SMTP_FROM?.trim() ||
+    process.env.EMAIL_FROM?.trim() ||
+    (user ? `SettleFlow <${user}>` : "");
 
   if (!host || !user || !pass || !from) {
     throw new OtpConfigError(
-      "SMTP email credentials are incomplete. Configure SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.",
+      "Gmail SMTP email credentials are incomplete. Configure SMTP_HOST, SMTP_PORT, SMTP_USER (your Gmail address), and SMTP_PASS (your Google App Password).",
     );
   }
 
@@ -158,9 +168,10 @@ async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
         payload.expiresInMinutes,
       ),
     });
-  } catch {
+  } catch (err) {
+    const errCode = (err as { code?: string })?.code;
     throw new OtpDeliveryError(
-      "Failed to deliver verification email via SMTP. Check your SMTP settings.",
+      `Failed to deliver verification email via SMTP${errCode ? ` (${errCode})` : ""}. Check SMTP_USER and SMTP_PASS.`,
     );
   }
 }
@@ -216,22 +227,22 @@ async function sendSmsViaTwilio(payload: SendOtpPayload): Promise<void> {
 export async function deliverOtp(payload: SendOtpPayload): Promise<void> {
   if (payload.channel === "EMAIL") {
     if (
-      process.env.RESEND_API_KEY &&
-      (process.env.RESEND_FROM_EMAIL || process.env.EMAIL_FROM)
+      process.env.RESEND_API_KEY?.trim() &&
+      (process.env.RESEND_FROM_EMAIL?.trim() || process.env.EMAIL_FROM?.trim())
     ) {
       await sendEmailViaResend(payload);
       return;
     }
     if (
-      process.env.SMTP_HOST &&
-      process.env.SMTP_USER &&
-      process.env.SMTP_PASS
+      process.env.SMTP_HOST?.trim() &&
+      process.env.SMTP_USER?.trim() &&
+      process.env.SMTP_PASS?.trim()
     ) {
       await sendEmailViaSmtp(payload);
       return;
     }
     throw new OtpConfigError(
-      "Email OTP delivery is not configured. Set RESEND_API_KEY (+ RESEND_FROM_EMAIL) or SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS in your environment variables.",
+      "Email OTP delivery is not configured on the server. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS (or RESEND_API_KEY + RESEND_FROM_EMAIL).",
     );
   }
 

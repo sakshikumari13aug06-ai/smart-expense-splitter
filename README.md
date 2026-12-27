@@ -81,3 +81,26 @@ If a channel's credentials are missing, OTP endpoints respond with HTTP `503` an
 1. Update `provider = "postgresql"` in `prisma/schema.prisma`.
 2. Point `DATABASE_URL` in `.env` to your PostgreSQL instance.
 3. Run `npx prisma db push` (or `npx prisma migrate deploy`).
+
+## Deploying on Firebase App Hosting (Cloud Server + Gmail OTP)
+
+SettleFlow includes [`firebase.json`](firebase.json) and [`apphosting.yaml`](apphosting.yaml) so Next.js SSR, API routes, and Gmail SMTP OTP delivery run completely in the cloud without depending on `localhost` *(note: Firebase App Hosting and outbound Gmail SMTP require the Firebase **Blaze** plan)*:
+
+1. **Sign in to Firebase CLI and select or create a project:**
+   ```bash
+   npx firebase-tools login
+   npx firebase-tools use --add
+   ```
+2. **Create the App Hosting backend (`settleflow-web`):**
+   ```bash
+   npx firebase-tools apphosting:backends:create
+   ```
+3. **Store PostgreSQL & Gmail SMTP secrets in Cloud Secret Manager:**
+   ```bash
+   npx firebase-tools apphosting:secrets:set settleflow-database-url
+   npx firebase-tools apphosting:secrets:set settleflow-auth-secret
+   npx firebase-tools apphosting:secrets:set settleflow-smtp-user
+   npx firebase-tools apphosting:secrets:set settleflow-smtp-pass
+   npx firebase-tools apphosting:secrets:grantaccess settleflow-database-url,settleflow-auth-secret,settleflow-smtp-user,settleflow-smtp-pass --backend settleflow-web
+   ```
+4. **Push `main` to GitHub** — Firebase App Hosting builds Next.js, runs Prisma schema push (`AUTO_DB_PUSH=true`), and serves OTP emails to any Gmail user straight from the server.

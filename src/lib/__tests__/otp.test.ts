@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import nodemailer from "nodemailer";
 import type { PrismaClient } from "@prisma/client";
 
 vi.mock("server-only", () => ({}));
@@ -380,6 +381,56 @@ describe("Backend OTP security lifecycle", () => {
           expiresInMinutes: 5,
         }),
       ).rejects.toBeInstanceOf(OtpConfigError);
+    } finally {
+      process.env = prevEnv;
+    }
+  });
+
+  it("normalizes Gmail SMTP App Password whitespace and uses SettleFlow sender formatting", async () => {
+    const prevEnv = { ...process.env };
+    delete process.env.RESEND_API_KEY;
+    delete process.env.RESEND_FROM_EMAIL;
+    delete process.env.EMAIL_FROM;
+    delete process.env.SMTP_FROM;
+    process.env.SMTP_HOST = "smtp.gmail.com";
+    process.env.SMTP_PORT = "587";
+    process.env.SMTP_SECURE = "false";
+    process.env.SMTP_USER = "sender.test@gmail.com";
+    process.env.SMTP_PASS = " abcd efgh ijkl mnop ";
+
+    const sendMailSpy = vi.fn().mockResolvedValue({ messageId: "test-123" });
+    const createTransportSpy = vi
+      .spyOn(nodemailer, "createTransport")
+      .mockReturnValue({
+        sendMail: sendMailSpy,
+      } as unknown as ReturnType<typeof nodemailer.createTransport>);
+
+    try {
+      expect(getOtpChannelAvailability().emailConfigured).toBe(true);
+      await deliverOtp({
+        channel: "EMAIL",
+        target: "user@gmail.com",
+        otp: "654321",
+        purpose: "LOGIN",
+        expiresInMinutes: 5,
+      });
+
+      expect(createTransportSpy).toHaveBeenCalledWith({
+        host: "smtp.gmail.com",
+        port: 587,
+        secure: false,
+        auth: {
+          user: "sender.test@gmail.com",
+          pass: "abcdefghijklmnop",
+        },
+      });
+      expect(sendMailSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          from: "SettleFlow <sender.test@gmail.com>",
+          to: "user@gmail.com",
+          subject: "Your SettleFlow login code",
+        }),
+      );
     } finally {
       process.env = prevEnv;
     }

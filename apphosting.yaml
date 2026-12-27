@@ -1,0 +1,49 @@
+# Firebase App Hosting configuration for SettleFlow (Next.js SSR + Prisma PostgreSQL + Server Gmail OTP)
+runConfig:
+  cpu: 1
+  memoryMiB: 512
+  minInstances: 0
+  maxInstances: 10
+  concurrency: 80
+
+env:
+  - variable: AUTO_DB_PUSH
+    value: "true"
+    availability:
+      - BUILD
+
+  - variable: DATABASE_URL
+    secret: settleflow-database-url
+    availability:
+      - BUILD
+      - RUNTIME
+
+  - variable: AUTH_SECRET
+    secret: settleflow-auth-secret
+    availability:
+      - RUNTIME
+
+  - variable: SMTP_HOST
+    value: smtp.gmail.com
+    availability:
+      - RUNTIME
+
+  - variable: SMTP_PORT
+    value: "587"
+    availability:
+      - RUNTIME
+
+  - variable: SMTP_SECURE
+    value: "false"
+    availability:
+      - RUNTIME
+
+  - variable: SMTP_USER
+    secret: settleflow-smtp-user
+    availability:
+      - RUNTIME
+
+  - variable: SMTP_PASS
+    secret: settleflow-smtp-pass
+    availability:
+      - RUNTIME

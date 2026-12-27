@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createUserSession, hashPassword } from "@/lib/auth";
 import { handleApiError, parseJsonBody } from "@/lib/http";
 import { extractClientIp, issueOtpChallenge } from "@/lib/otp";
+import { getOtpChannelAvailability } from "@/lib/otp-delivery";
 import { prisma } from "@/lib/prisma";
 import { registerRequestOtpSchema } from "@/lib/validation";
 
@@ -39,9 +40,14 @@ export async function POST(request: Request) {
     }
 
     const passwordHash = await hashPassword(data.password);
+    const availability = getOtpChannelAvailability();
+    const channelConfigured =
+      data.channel === "SMS"
+        ? availability.smsConfigured
+        : availability.emailConfigured;
 
-    // Optional OTP flow: only triggered when the user explicitly opts into OTP verification
-    if (data.verifyWithOtp) {
+    // Require OTP automatically when the provider is configured OR explicitly requested
+    if (data.verifyWithOtp === true || channelConfigured) {
       const pendingPayloadJson = JSON.stringify({
         name: data.name.trim(),
         email: normalizedEmail,
@@ -68,7 +74,7 @@ export async function POST(request: Request) {
       });
     }
 
-    // Standard account registration: works without email/SMS env credentials
+    // Standard account registration when OTP provider env vars are not yet configured
     let user: { id: string; email: string; name: string };
     try {
       user = await prisma.user.create({
