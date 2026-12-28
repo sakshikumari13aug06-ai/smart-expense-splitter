@@ -114,6 +114,11 @@ export function GroupWorkspaceClient({
   } | null>(null);
   const [quickUpiInput, setQuickUpiInput] = useState("");
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [editingModalUpi, setEditingModalUpi] = useState(false);
+  const [upiModalError, setUpiModalError] = useState<string | null>(null);
+  const [memberUpiOverrides, setMemberUpiOverrides] = useState<
+    Record<string, string | null>
+  >({});
   const [editingUpiMemberId, setEditingUpiMemberId] = useState<string | null>(null);
   const [editingUpiValue, setEditingUpiValue] = useState("");
   const [savingUpi, setSavingUpi] = useState(false);
@@ -297,27 +302,44 @@ export function GroupWorkspaceClient({
     }
   }
 
+  function getMemberUpi(member: GroupWorkspaceData["members"][number]): string | null {
+    return member.id in memberUpiOverrides
+      ? memberUpiOverrides[member.id]
+      : member.upiId;
+  }
+
   async function handleSaveMemberUpi(memberId: string, upiRaw: string) {
     setActionError(null);
+    setUpiModalError(null);
     setSavingUpi(true);
+    const cleaned = upiRaw.trim() || null;
     try {
       const res = await fetch(`/api/groups/${group.id}/members/${memberId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ upiId: upiRaw.trim() || null }),
+        body: JSON.stringify({ upiId: cleaned }),
       });
-      const json = await res.json();
+      const json = (await res.json()) as {
+        error?: string;
+        member?: { upiId: string | null };
+      };
       if (!res.ok) {
-        setActionError(json.error ?? "Failed to update UPI ID.");
-        return false;
+        const msg = json.error ?? "Failed to update UPI ID.";
+        setActionError(msg);
+        setUpiModalError(msg);
+        return { ok: false as const, upiId: null };
       }
+      const savedUpi = json.member?.upiId ?? null;
+      setMemberUpiOverrides((prev) => ({ ...prev, [memberId]: savedUpi }));
       setEditingUpiMemberId(null);
       setEditingUpiValue("");
       refreshWorkspace();
-      return true;
+      return { ok: true as const, upiId: savedUpi };
     } catch {
-      setActionError("Network error updating UPI ID.");
-      return false;
+      const msg = "Network error updating UPI ID.";
+      setActionError(msg);
+      setUpiModalError(msg);
+      return { ok: false as const, upiId: null };
     } finally {
       setSavingUpi(false);
     }
@@ -959,15 +981,18 @@ export function GroupWorkspaceClient({
                         const recipient = members.find(
                           (m) => m.id === t.toMemberId,
                         );
+                        const activeUpi = recipient ? getMemberUpi(recipient) : null;
                         setCopiedUpi(false);
-                        setQuickUpiInput(recipient?.upiId ?? "");
+                        setUpiModalError(null);
+                        setEditingModalUpi(false);
+                        setQuickUpiInput(activeUpi ?? "");
                         setUpiPayTarget({
                           fromMemberId: t.fromMemberId,
                           fromName: t.fromName,
                           toMemberId: t.toMemberId,
                           toName: t.toName,
                           amountCents: t.amountCents,
-                          upiId: recipient?.upiId ?? null,
+                          upiId: activeUpi,
                         });
                       }}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0B1411] transition hover:bg-slate-100"
@@ -1384,6 +1409,72 @@ export function GroupWorkspaceClient({
                         {m.email && (
                           <p className="mt-0.5 text-xs text-slate-500">{m.email}</p>
                         )}
+                        {(() => {
+                          const currentUpi = getMemberUpi(m);
+                          const canEditUpi =
+                            currentMember.role === "OWNER" ||
+                            m.id === currentMember.id;
+                          return editingUpiMemberId === m.id ? (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={editingUpiValue}
+                                onChange={(e) => setEditingUpiValue(e.target.value)}
+                                placeholder="name@okaxis"
+                                className="w-36 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-emerald-600"
+                              />
+                              <button
+                                type="button"
+                                disabled={savingUpi}
+                                onClick={() => handleSaveMemberUpi(m.id, editingUpiValue)}
+                                className="rounded-lg bg-[#0B1411] px-2 py-1 text-[11px] font-semibold text-white"
+                              >
+                                Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingUpiMemberId(null)}
+                                className="text-[11px] text-slate-500 hover:underline"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                              <span>
+                                UPI:{" "}
+                                <strong className="text-slate-700">
+                                  {currentUpi ?? "Not set"}
+                                </strong>
+                              </span>
+                              {canEditUpi && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingUpiMemberId(m.id);
+                                      setEditingUpiValue(currentUpi ?? "");
+                                    }}
+                                    className="font-semibold text-emerald-700 hover:underline"
+                                  >
+                                    {currentUpi ? "Edit" : "Set UPI"}
+                                  </button>
+                                  {currentUpi && (
+                                    <button
+                                      type="button"
+                                      disabled={savingUpi}
+                                      onClick={() => handleSaveMemberUpi(m.id, "")}
+                                      aria-label={`Remove UPI for ${m.displayName}`}
+                                      className="font-semibold text-rose-600 hover:underline disabled:opacity-50"
+                                    >
+                                      Remove UPI
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                       <span
                         className={`tabular-nums text-sm font-bold ${
@@ -1473,54 +1564,82 @@ export function GroupWorkspaceClient({
                           {m.email && (
                             <p className="text-xs text-slate-500">{m.email}</p>
                           )}
-                          {editingUpiMemberId === m.id ? (
-                            <div className="mt-1.5 flex items-center gap-1.5">
-                              <input
-                                type="text"
-                                value={editingUpiValue}
-                                onChange={(e) => setEditingUpiValue(e.target.value)}
-                                placeholder="name@okaxis"
-                                className="w-40 rounded-lg border border-slate-300 px-2 py-1 text-xs outline-none focus:border-emerald-600"
-                              />
-                              <button
-                                type="button"
-                                disabled={savingUpi}
-                                onClick={() => handleSaveMemberUpi(m.id, editingUpiValue)}
-                                className="rounded-lg bg-[#0B1411] px-2 py-1 text-[11px] font-semibold text-white"
-                              >
-                                Save
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingUpiMemberId(null)}
-                                className="text-[11px] text-slate-500 hover:underline"
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
-                              <span>
-                                UPI:{" "}
-                                <strong className="text-slate-700">
-                                  {m.upiId ?? "Not set"}
-                                </strong>
-                              </span>
-                              {(currentMember.role === "OWNER" ||
-                                m.id === currentMember.id) && (
+                          {(() => {
+                            const currentUpi = getMemberUpi(m);
+                            const canEditUpi =
+                              currentMember.role === "OWNER" ||
+                              m.id === currentMember.id;
+                            return editingUpiMemberId === m.id ? (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={editingUpiValue}
+                                  onChange={(e) => setEditingUpiValue(e.target.value)}
+                                  placeholder="name@okaxis"
+                                  className="w-40 rounded-lg border border-slate-300 px-2 py-1 text-xs outline-none focus:border-emerald-600"
+                                />
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setEditingUpiMemberId(m.id);
-                                    setEditingUpiValue(m.upiId ?? "");
-                                  }}
-                                  className="font-semibold text-emerald-700 hover:underline"
+                                  disabled={savingUpi}
+                                  onClick={() => handleSaveMemberUpi(m.id, editingUpiValue)}
+                                  className="rounded-lg bg-[#0B1411] px-2 py-1 text-[11px] font-semibold text-white"
                                 >
-                                  {m.upiId ? "Edit" : "Set UPI"}
+                                  Save
                                 </button>
-                              )}
-                            </div>
-                          )}
+                                {currentUpi && (
+                                  <button
+                                    type="button"
+                                    disabled={savingUpi}
+                                    onClick={() => handleSaveMemberUpi(m.id, "")}
+                                    className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                  >
+                                    Remove UPI
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingUpiMemberId(null)}
+                                  className="text-[11px] text-slate-500 hover:underline"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                                <span>
+                                  UPI:{" "}
+                                  <strong className="text-slate-700">
+                                    {currentUpi ?? "Not set"}
+                                  </strong>
+                                </span>
+                                {canEditUpi && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingUpiMemberId(m.id);
+                                        setEditingUpiValue(currentUpi ?? "");
+                                      }}
+                                      className="font-semibold text-emerald-700 hover:underline"
+                                    >
+                                      {currentUpi ? "Edit" : "Set UPI"}
+                                    </button>
+                                    {currentUpi && (
+                                      <button
+                                        type="button"
+                                        disabled={savingUpi}
+                                        onClick={() => handleSaveMemberUpi(m.id, "")}
+                                        aria-label={`Remove UPI for ${m.displayName}`}
+                                        className="font-semibold text-rose-600 hover:underline disabled:opacity-50"
+                                      >
+                                        Remove UPI
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="px-3 py-3.5 text-right tabular-nums text-slate-700">
                           {formatCents(bal?.paidCents ?? 0, group.currency)}
@@ -1858,7 +1977,13 @@ export function GroupWorkspaceClient({
                 {formatCents(upiPayTarget.amountCents, group.currency)}
               </p>
 
-              {upiPayTarget.upiId ? (
+              {upiModalError && (
+                <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-left text-xs text-rose-700">
+                  {upiModalError}
+                </div>
+              )}
+
+              {upiPayTarget.upiId && !editingModalUpi ? (
                 <>
                   <div className="mt-4">
                     <QrCanvas
@@ -1917,11 +2042,50 @@ export function GroupWorkspaceClient({
                       Mark Settled
                     </button>
                   </div>
+
+                  {(currentMember.role === "OWNER" ||
+                    upiPayTarget.toMemberId === currentMember.id) && (
+                    <div className="mt-3 flex items-center justify-center gap-4 border-t border-slate-100 pt-3 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickUpiInput(upiPayTarget.upiId ?? "");
+                          setEditingModalUpi(true);
+                          setUpiModalError(null);
+                        }}
+                        className="font-semibold text-slate-600 hover:text-[#0B1411] hover:underline"
+                      >
+                        Change UPI ID
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingUpi}
+                        onClick={async () => {
+                          const res = await handleSaveMemberUpi(
+                            upiPayTarget.toMemberId,
+                            "",
+                          );
+                          if (res.ok) {
+                            setQuickUpiInput("");
+                            setEditingModalUpi(false);
+                            setUpiPayTarget((prev) =>
+                              prev ? { ...prev, upiId: null } : null,
+                            );
+                          }
+                        }}
+                        className="font-semibold text-rose-600 hover:text-rose-700 hover:underline disabled:opacity-50"
+                      >
+                        {savingUpi ? "Removing..." : "Remove UPI ID"}
+                      </button>
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className="mt-4 space-y-3 text-left">
                   <p className="text-xs text-slate-600">
-                    {upiPayTarget.toName} has not saved a UPI ID yet. Enter it below to generate a scannable GPay / PhonePe / Paytm QR code.
+                    {upiPayTarget.upiId
+                      ? `Update or clear the UPI ID saved for ${upiPayTarget.toName}.`
+                      : `${upiPayTarget.toName} has not saved a UPI ID yet. Enter it below to generate a scannable GPay / PhonePe / Paytm QR code.`}
                   </p>
                   <input
                     type="text"
@@ -1930,26 +2094,58 @@ export function GroupWorkspaceClient({
                     placeholder="e.g. rohan@okaxis"
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-emerald-600"
                   />
-                  <button
-                    type="button"
-                    disabled={savingUpi || !quickUpiInput.trim()}
-                    onClick={async () => {
-                      const ok = await handleSaveMemberUpi(
-                        upiPayTarget.toMemberId,
-                        quickUpiInput,
-                      );
-                      if (ok) {
-                        setUpiPayTarget((prev) =>
-                          prev
-                            ? { ...prev, upiId: quickUpiInput.trim().toLowerCase() }
-                            : null,
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingUpi || !quickUpiInput.trim()}
+                      onClick={async () => {
+                        const res = await handleSaveMemberUpi(
+                          upiPayTarget.toMemberId,
+                          quickUpiInput,
                         );
-                      }
-                    }}
-                    className="w-full rounded-xl bg-[#0B1411] py-2 text-xs font-semibold text-white hover:bg-[#13221D] disabled:opacity-50"
-                  >
-                    {savingUpi ? "Saving UPI..." : "Save UPI ID & Show QR"}
-                  </button>
+                        if (res.ok) {
+                          setEditingModalUpi(false);
+                          setUpiPayTarget((prev) =>
+                            prev ? { ...prev, upiId: res.upiId } : null,
+                          );
+                        }
+                      }}
+                      className="flex-1 rounded-xl bg-[#0B1411] py-2 text-xs font-semibold text-white hover:bg-[#13221D] disabled:opacity-50"
+                    >
+                      {savingUpi ? "Saving UPI..." : "Save UPI ID & Show QR"}
+                    </button>
+                    {upiPayTarget.upiId && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={savingUpi}
+                          onClick={async () => {
+                            const res = await handleSaveMemberUpi(
+                              upiPayTarget.toMemberId,
+                              "",
+                            );
+                            if (res.ok) {
+                              setQuickUpiInput("");
+                              setEditingModalUpi(false);
+                              setUpiPayTarget((prev) =>
+                                prev ? { ...prev, upiId: null } : null,
+                              );
+                            }
+                          }}
+                          className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                        >
+                          Remove
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingModalUpi(false)}
+                          className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
             </motion.div>

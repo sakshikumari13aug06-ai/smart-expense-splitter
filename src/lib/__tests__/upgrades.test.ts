@@ -4,13 +4,18 @@ vi.mock("server-only", () => ({}));
 
 import { computeNextRecurringDueDate } from "../recurring";
 import { buildUpiPaymentUri, normalizeUpiId } from "../upi";
-import { expenseInputSchema } from "../validation";
+import { expenseInputSchema, updateMemberUpiSchema } from "../validation";
 
 describe("UPI links & normalization", () => {
-  it("normalizes valid VPAs and rejects malformed handles", () => {
+  it("normalizes valid VPAs and clears blank/null UPI IDs", () => {
     expect(normalizeUpiId("  Sakshi.Pay@OKAxis  ")).toBe("sakshi.pay@okaxis");
     expect(normalizeUpiId("")).toBeNull();
     expect(() => normalizeUpiId("invalid-upi-handle")).toThrow("valid UPI ID");
+    expect(updateMemberUpiSchema.parse({ upiId: null })).toEqual({ upiId: null });
+    expect(updateMemberUpiSchema.parse({ upiId: "   " })).toEqual({ upiId: null });
+    expect(updateMemberUpiSchema.parse({ upiId: "Rohan@YBL" })).toEqual({
+      upiId: "rohan@ybl",
+    });
   });
 
   it("builds a properly formatted NPCI upi://pay deep link", () => {
