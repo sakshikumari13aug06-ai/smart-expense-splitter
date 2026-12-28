@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   useEffect,
   useId,
@@ -48,7 +47,6 @@ interface PendingOtpChallenge {
 }
 
 export function AuthForm({ mode }: { mode: "login" | "register" }) {
-  const router = useRouter();
   const uid = useId();
   const nameInputId = `${uid}-name`;
   const emailInputId = `${uid}-email`;
@@ -58,6 +56,15 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const confirmPasswordInputId = `${uid}-confirm-password`;
 
   const submitLockRef = useRef(false);
+  const navTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (navTimerRef.current !== null) {
+        window.clearTimeout(navTimerRef.current);
+      }
+    };
+  }, []);
 
   const searchStr = useSyncExternalStore(
     emptySubscribe,
@@ -168,8 +175,19 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
 
     setNavigating(true);
     const target = getSafeNextPath();
-    router.replace(target);
-    router.refresh();
+    if (navTimerRef.current !== null) {
+      window.clearTimeout(navTimerRef.current);
+    }
+    navTimerRef.current = window.setTimeout(() => {
+      submitLockRef.current = false;
+      setSubmitting(false);
+      setDemoLoading(false);
+      setNavigating(false);
+      setError(
+        "Workspace navigation timed out. Please try signing in again.",
+      );
+    }, 6000);
+    window.location.assign(target);
     return true;
   }
 
@@ -245,10 +263,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       });
       const json = await readJsonSafe(res);
       if (res.status === 503) {
-        setOtpNotice(
+        const msg =
           json.error ??
-            "OTP email/SMS delivery is not configured yet. Sign in with your email & password instead.",
-        );
+          "Email OTP delivery is not configured on the server. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS (or RESEND_API_KEY + RESEND_FROM_EMAIL).";
+        setOtpNotice(msg);
         return;
       }
       if (!res.ok || !json.challengeId) {
@@ -524,6 +542,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 onClick={() => {
                   setLoginMethod("PASSWORD");
                   setError(null);
+                  setOtpNotice(null);
                 }}
                 className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
                   loginMethod === "PASSWORD"

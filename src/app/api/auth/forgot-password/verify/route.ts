@@ -1,12 +1,13 @@
-import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { withPostgresAuthSchemaSync } from "@/lib/db-compat";
 import { handleApiError, parseJsonBody } from "@/lib/http";
 import { extractClientIp, verifyOtpChallenge } from "@/lib/otp";
 import { prisma } from "@/lib/prisma";
+import {
+  issueSignedResetToken,
+  RESET_TOKEN_TTL_MINUTES,
+} from "@/lib/reset-token";
 import { otpVerifyChallengeSchema } from "@/lib/validation";
-
-const RESET_TTL_MINUTES = 15;
 
 export async function POST(request: Request) {
   try {
@@ -28,12 +29,9 @@ export async function POST(request: Request) {
         );
       }
 
-      const rawToken = crypto.randomBytes(32).toString("base64url");
-      const tokenHash = crypto
-        .createHash("sha256")
-        .update(rawToken)
-        .digest("hex");
-      const expiresAt = new Date(Date.now() + RESET_TTL_MINUTES * 60 * 1000);
+      const { token, tokenHash, expiresAt } = issueSignedResetToken(
+        challenge.id,
+      );
 
       await prisma.$transaction([
         prisma.passwordResetToken.deleteMany({
@@ -50,8 +48,8 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         ok: true,
-        resetToken: rawToken,
-        expiresInMinutes: RESET_TTL_MINUTES,
+        resetToken: token,
+        expiresInMinutes: RESET_TOKEN_TTL_MINUTES,
       });
     });
   } catch (error) {

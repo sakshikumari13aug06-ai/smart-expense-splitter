@@ -130,27 +130,36 @@ async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
   const host = (process.env.SMTP_HOST || "").trim();
   const user = (process.env.SMTP_USER || "").trim();
   const rawPass = (process.env.SMTP_PASS || "").trim();
-  const pass = host.toLowerCase().includes("gmail")
-    ? rawPass.replace(/\s+/g, "")
-    : rawPass;
-  const port = Number.parseInt((process.env.SMTP_PORT || "587").trim(), 10);
-  const secure =
-    process.env.SMTP_SECURE?.trim() === "true" ||
-    (!Number.isNaN(port) && port === 465);
-  const from =
-    process.env.SMTP_FROM?.trim() ||
-    process.env.EMAIL_FROM?.trim() ||
-    (user ? `SettleFlow <${user}>` : "");
+  const isGmail = host.toLowerCase().includes("gmail");
+  const pass = isGmail ? rawPass.replace(/\s+/g, "") : rawPass;
 
-  if (!host || !user || !pass || !from) {
+  const rawPort = (process.env.SMTP_PORT || "").trim();
+  const defaultPort = isGmail ? 465 : 587;
+  const port = rawPort ? Number.parseInt(rawPort, 10) : defaultPort;
+
+  if (!host || !user || !pass) {
     throw new OtpConfigError(
-      "Gmail SMTP email credentials are incomplete. Configure SMTP_HOST, SMTP_PORT, SMTP_USER (your Gmail address), and SMTP_PASS (your Google App Password).",
+      "Email OTP delivery is not configured on the server. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS (or RESEND_API_KEY + RESEND_FROM_EMAIL).",
+    );
+  }
+  if (!Number.isFinite(port) || port <= 0) {
+    throw new OtpConfigError(
+      `Invalid SMTP_PORT configuration ("${rawPort}"). Use 465 (SSL/TLS) or 587 (STARTTLS).`,
     );
   }
 
+  const secureFlag = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const secure =
+    port === 465 || (secureFlag !== "false" && secureFlag === "true");
+
+  const from =
+    process.env.SMTP_FROM?.trim() ||
+    process.env.EMAIL_FROM?.trim() ||
+    `SettleFlow <${user}>`;
+
   const transporter = nodemailer.createTransport({
     host,
-    port: Number.isNaN(port) ? 587 : port,
+    port,
     secure,
     auth: { user, pass },
   });
@@ -169,9 +178,15 @@ async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
       ),
     });
   } catch (err) {
-    const errCode = (err as { code?: string })?.code;
+    const smtpErr = err as { code?: string; responseCode?: number };
+    const code = smtpErr?.code;
+    if (code === "EAUTH" || smtpErr?.responseCode === 535) {
+      throw new OtpDeliveryError(
+        "Gmail SMTP rejected the sender credentials (535 EAUTH). Verify SMTP_USER matches the Gmail account that owns your Google App Password (SMTP_PASS).",
+      );
+    }
     throw new OtpDeliveryError(
-      `Failed to deliver verification email via SMTP${errCode ? ` (${errCode})` : ""}. Check SMTP_USER and SMTP_PASS.`,
+      `Failed to deliver verification email via SMTP${code ? ` (${code})` : ""}. Check SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.`,
     );
   }
 }

@@ -432,6 +432,63 @@ describe("Backend OTP security lifecycle", () => {
         }),
       );
     } finally {
+      createTransportSpy.mockRestore();
+      process.env = prevEnv;
+    }
+  });
+
+  it("defaults Gmail SMTP to port 465 with secure TLS and surfaces EAUTH clearly", async () => {
+    const prevEnv = { ...process.env };
+    delete process.env.RESEND_API_KEY;
+    delete process.env.RESEND_FROM_EMAIL;
+    delete process.env.EMAIL_FROM;
+    delete process.env.SMTP_FROM;
+    delete process.env.SMTP_PORT;
+    delete process.env.SMTP_SECURE;
+    process.env.SMTP_HOST = "smtp.gmail.com";
+    process.env.SMTP_USER = "sender.test@gmail.com";
+    process.env.SMTP_PASS = "abcd efgh ijkl mnop";
+
+    const sendMailSpy = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("Auth failed"), { code: "EAUTH", responseCode: 535 }))
+      .mockResolvedValueOnce({ messageId: "ok-465" });
+    const createTransportSpy = vi
+      .spyOn(nodemailer, "createTransport")
+      .mockReturnValue({
+        sendMail: sendMailSpy,
+      } as unknown as ReturnType<typeof nodemailer.createTransport>);
+
+    try {
+      await expect(
+        deliverOtp({
+          channel: "EMAIL",
+          target: "user@gmail.com",
+          otp: "112233",
+          purpose: "RESET_PASSWORD",
+          expiresInMinutes: 5,
+        }),
+      ).rejects.toThrow("535 EAUTH");
+
+      await deliverOtp({
+        channel: "EMAIL",
+        target: "user@gmail.com",
+        otp: "112233",
+        purpose: "RESET_PASSWORD",
+        expiresInMinutes: 5,
+      });
+
+      expect(createTransportSpy).toHaveBeenLastCalledWith({
+        host: "smtp.gmail.com",
+        port: 465,
+        secure: true,
+        auth: {
+          user: "sender.test@gmail.com",
+          pass: "abcdefghijklmnop",
+        },
+      });
+    } finally {
+      createTransportSpy.mockRestore();
       process.env = prevEnv;
     }
   });

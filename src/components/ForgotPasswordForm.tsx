@@ -129,31 +129,25 @@ export function ForgotPasswordForm() {
       });
       const json = await readJsonSafe(res);
       if (!res.ok) {
-        setError(json.error ?? "Unable to process password reset request.");
+        setError(json.error ?? "Unable to send OTP verification code.");
         return;
       }
 
-      if (json.challengeId) {
-        setPendingOtp({
-          challengeId: json.challengeId,
-          channel: json.channel ?? effectiveChannel,
-          maskedTarget: json.maskedTarget ?? identifier,
-          expiresInSeconds: json.expiresInSeconds ?? 300,
-          cooldownSeconds: json.cooldownSeconds ?? 60,
-        });
-        return;
-      }
-
-      if (json.resetToken) {
-        setNotice(
-          json.notice ??
-            "Account verified. Set your new password below.",
+      if (!json.challengeId) {
+        setError(
+          json.error ??
+            "OTP verification session could not be created. Please check server email configuration.",
         );
-        setResetToken(json.resetToken);
         return;
       }
 
-      setError("Unable to start password reset.");
+      setPendingOtp({
+        challengeId: json.challengeId,
+        channel: json.channel ?? effectiveChannel,
+        maskedTarget: json.maskedTarget ?? identifier,
+        expiresInSeconds: json.expiresInSeconds ?? 300,
+        cooldownSeconds: json.cooldownSeconds ?? 60,
+      });
     } catch {
       setError("Network error. Please try again.");
     } finally {
@@ -182,6 +176,10 @@ export function ForgotPasswordForm() {
     e.preventDefault();
     if (submitLockRef.current) return;
     setError(null);
+    if (!resetToken) {
+      setError("Complete OTP verification before changing your password.");
+      return;
+    }
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
       return;
@@ -189,6 +187,7 @@ export function ForgotPasswordForm() {
 
     submitLockRef.current = true;
     setSubmitting(true);
+    let succeeded = false;
     try {
       const res = await fetch("/api/auth/reset-password", {
         method: "POST",
@@ -205,12 +204,19 @@ export function ForgotPasswordForm() {
         return;
       }
 
+      succeeded = true;
+      setResetToken(null);
+      setPassword("");
+      setConfirmPassword("");
       setDone(true);
+      router.push("/login?reset=1");
     } catch {
       setError("Network error. Please try again.");
     } finally {
-      submitLockRef.current = false;
-      setSubmitting(false);
+      if (!succeeded) {
+        submitLockRef.current = false;
+        setSubmitting(false);
+      }
     }
   }
 
@@ -335,11 +341,11 @@ export function ForgotPasswordForm() {
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Checking account...
+                  Sending OTP...
                 </>
               ) : (
                 <>
-                  Continue to Reset Password
+                  Send OTP
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
@@ -495,7 +501,7 @@ export function ForgotPasswordForm() {
             </p>
             <button
               type="button"
-              onClick={() => router.replace("/login?reset=1")}
+              onClick={() => router.push("/login?reset=1")}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
             >
               Sign In with New Password
