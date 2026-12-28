@@ -20,7 +20,6 @@ import {
   Loader2,
   Mail,
   Phone,
-  Scale,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -99,6 +98,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [pendingOtp, setPendingOtp] = useState<PendingOtpChallenge | null>(null);
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
   const [emailOtpActive, setEmailOtpActive] = useState(false);
+  const [activeEmailProvider, setActiveEmailProvider] = useState<
+    "GMAIL_SMTP" | "RESEND" | null
+  >(null);
 
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -112,8 +114,17 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
     fetch("/api/auth/providers")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (active && data && typeof data.emailConfigured === "boolean") {
+        if (!active || !data) return;
+        if (typeof data.emailConfigured === "boolean") {
           setEmailOtpActive(data.emailConfigured);
+        }
+        if (
+          data.activeEmailProvider === "GMAIL_SMTP" ||
+          data.activeEmailProvider === "RESEND"
+        ) {
+          setActiveEmailProvider(data.activeEmailProvider);
+        } else {
+          setActiveEmailProvider(null);
         }
       })
       .catch(() => undefined);
@@ -412,53 +423,101 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 14 }}
+      initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
       className="w-full max-w-md"
     >
-      <div className="mb-7 text-center">
-        <Link href="/" className="inline-flex items-center gap-2.5 group">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-md shadow-emerald-600/20 transition group-hover:scale-105">
-            <Scale className="h-5 w-5" />
-          </div>
-          <span className="text-xl font-bold tracking-tight text-slate-900">
-            SettleFlow
-          </span>
-        </Link>
-        <h1 className="mt-5 text-2xl font-bold tracking-tight text-slate-900">
-          {mode === "login"
-            ? "Sign in to SettleFlow"
-            : "Create your free account"}
-        </h1>
-        <p className="mt-1.5 text-sm text-slate-600">
+      <div className="mb-5 text-center lg:text-left">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.92 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+          className="inline-flex items-center gap-2 rounded-full border border-emerald-200/80 bg-white/90 px-3 py-1 text-[11px] font-bold text-emerald-800 shadow-2xs backdrop-blur"
+        >
+          <motion.span
+            animate={{ rotate: [0, 14, -10, 14, 0] }}
+            transition={{ duration: 2.2, repeat: Infinity, repeatDelay: 3 }}
+            className="inline-flex"
+          >
+            {mode === "login" ? (
+              <KeyRound className="h-3.5 w-3.5 text-emerald-600" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+            )}
+          </motion.span>
+          {mode === "login" ? "Welcome Back" : "Welcome to SettleFlow"}
+        </motion.div>
+
+        <motion.h1
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+          className="mt-3 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl"
+        >
+          {mode === "login" ? (
+            <>
+              Welcome back{" "}
+              <span className="bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 bg-clip-text text-transparent">
+                to SettleFlow
+              </span>
+            </>
+          ) : (
+            <>
+              Welcome!{" "}
+              <span className="bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 bg-clip-text text-transparent">
+                Create account
+              </span>
+            </>
+          )}
+        </motion.h1>
+        <motion.p
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+          className="mt-1.5 text-sm text-slate-600"
+        >
           {mode === "login"
             ? "Sign in with your email address or mobile number to open your workspace."
             : "Start splitting trip, household, and group expenses in seconds."}
-        </p>
+        </motion.p>
       </div>
 
       <div className="rounded-3xl border border-slate-200/90 bg-white/95 p-6 shadow-xl shadow-slate-200/50 backdrop-blur sm:p-8">
-        {/* Route-backed Sign In / Create Account Tabs */}
+        {/* Route-backed Sign In / Create Account Tabs with Spring Pill */}
         <div className="relative grid grid-cols-2 rounded-xl bg-slate-100 p-1">
           <Link
             href={`/login${nextSuffix}`}
             className={`relative z-10 rounded-lg py-2 text-center text-xs font-bold transition ${
               mode === "login"
-                ? "bg-white text-slate-900 shadow-xs"
+                ? "text-slate-900"
                 : "text-slate-500 hover:text-slate-800"
             }`}
           >
+            {mode === "login" && (
+              <motion.span
+                layoutId="auth-mode-pill"
+                transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                className="absolute inset-0 -z-10 rounded-lg bg-white shadow-xs"
+              />
+            )}
             Sign In
           </Link>
           <Link
             href={`/register${nextSuffix}`}
             className={`relative z-10 rounded-lg py-2 text-center text-xs font-bold transition ${
               mode === "register"
-                ? "bg-white text-slate-900 shadow-xs"
+                ? "text-slate-900"
                 : "text-slate-500 hover:text-slate-800"
             }`}
           >
+            {mode === "register" && (
+              <motion.span
+                layoutId="auth-mode-pill"
+                transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                className="absolute inset-0 -z-10 rounded-lg bg-white shadow-xs"
+              />
+            )}
             Create Account
           </Link>
         </div>
@@ -508,34 +567,49 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           </div>
         )}
 
-        {pendingOtp ? (
-          <div className="mt-5">
-            <OtpVerificationStep
-              challengeId={pendingOtp.challengeId}
-              channel={pendingOtp.channel}
-              maskedTarget={pendingOtp.maskedTarget}
-              initialExpiresInSeconds={pendingOtp.expiresInSeconds}
-              initialCooldownSeconds={pendingOtp.cooldownSeconds}
-              submitLabel={
-                mode === "register"
-                  ? "Verify OTP & Create Account"
-                  : "Verify OTP & Sign In"
-              }
-              onVerify={
-                mode === "register"
-                  ? handleVerifyRegisterOtp
-                  : handleVerifyLoginOtp
-              }
-              onBack={() => {
-                setPendingOtp(null);
-                setError(null);
-              }}
-            />
-          </div>
-        ) : mode === "login" ? (
-          /* LOGIN VIEW */
-          <div className="mt-5 space-y-4">
-            <div className="flex rounded-xl border border-slate-200 bg-slate-50 p-1">
+        <AnimatePresence mode="wait">
+          {pendingOtp ? (
+            <motion.div
+              key="otp-step"
+              initial={{ opacity: 0, x: 14 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -14 }}
+              transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+              className="mt-5"
+            >
+              <OtpVerificationStep
+                challengeId={pendingOtp.challengeId}
+                channel={pendingOtp.channel}
+                maskedTarget={pendingOtp.maskedTarget}
+                initialExpiresInSeconds={pendingOtp.expiresInSeconds}
+                initialCooldownSeconds={pendingOtp.cooldownSeconds}
+                submitLabel={
+                  mode === "register"
+                    ? "Verify OTP & Create Account"
+                    : "Verify OTP & Sign In"
+                }
+                onVerify={
+                  mode === "register"
+                    ? handleVerifyRegisterOtp
+                    : handleVerifyLoginOtp
+                }
+                onBack={() => {
+                  setPendingOtp(null);
+                  setError(null);
+                }}
+              />
+            </motion.div>
+          ) : mode === "login" ? (
+            /* LOGIN VIEW */
+            <motion.div
+              key="login-view"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+              className="mt-5 space-y-4"
+            >
+            <div className="relative flex rounded-xl border border-slate-200 bg-slate-50 p-1">
               <button
                 type="button"
                 disabled={isBusy}
@@ -544,12 +618,19 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                   setError(null);
                   setOtpNotice(null);
                 }}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                className={`relative z-10 flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
                   loginMethod === "PASSWORD"
-                    ? "bg-white text-slate-900 shadow-2xs"
+                    ? "text-slate-900"
                     : "text-slate-500 hover:text-slate-800"
                 }`}
               >
+                {loginMethod === "PASSWORD" && (
+                  <motion.span
+                    layoutId="login-method-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 -z-10 rounded-lg bg-white shadow-2xs"
+                  />
+                )}
                 <KeyRound className="h-3.5 w-3.5" />
                 {emailOtpActive ? "Password + OTP" : "Password"}
               </button>
@@ -561,12 +642,19 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                   setError(null);
                   setOtpNotice(null);
                 }}
-                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
+                className={`relative z-10 flex flex-1 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition ${
                   loginMethod === "OTP"
-                    ? "bg-white text-slate-900 shadow-2xs"
+                    ? "text-slate-900"
                     : "text-slate-500 hover:text-slate-800"
                 }`}
               >
+                {loginMethod === "OTP" && (
+                  <motion.span
+                    layoutId="login-method-pill"
+                    transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 -z-10 rounded-lg bg-white shadow-2xs"
+                  />
+                )}
                 <Smartphone className="h-3.5 w-3.5" />
                 {emailOtpActive ? "OTP Only" : "OTP Login (Optional)"}
               </button>
@@ -713,10 +801,18 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 )}
               </button>
             </form>
-          </div>
-        ) : (
-          /* REGISTRATION VIEW */
-          <form onSubmit={handleRegisterSubmit} className="mt-5 space-y-4">
+            </motion.div>
+          ) : (
+            /* REGISTRATION VIEW */
+            <motion.form
+              key="register-view"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+              onSubmit={handleRegisterSubmit}
+              className="mt-5 space-y-4"
+            >
             <div>
               <label
                 htmlFor={nameInputId}
@@ -952,8 +1048,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 </>
               )}
             </button>
-          </form>
-        )}
+          </motion.form>
+          )}
+        </AnimatePresence>
 
         <div className="my-5 flex items-center gap-3">
           <div className="h-px flex-1 bg-slate-200" />
@@ -985,7 +1082,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
           <span>
             {emailOtpActive
-              ? "Server-verified Gmail OTP · Encrypted database sessions"
+              ? activeEmailProvider === "GMAIL_SMTP"
+                ? "Gmail OTP Gateway active · Encrypted database sessions"
+                : "Email OTP Gateway active · Encrypted database sessions"
               : "Encrypted database sessions · Works with or without OTP"}
           </span>
         </div>

@@ -1,11 +1,10 @@
 import { AuthForm } from "@/components/AuthForm";
+import { AuthPageShell } from "@/components/AuthPageShell";
 
 export default function RegisterPage() {
   return (
-    <main className="bg-fintech-mesh flex min-h-dvh flex-col items-center px-4 py-8 sm:py-12">
-      <div className="my-auto flex w-full justify-center">
-        <AuthForm key="register" mode="register" />
-      </div>
-    </main>
+    <AuthPageShell mode="register">
+      <AuthForm key="register" mode="register" />
+    </AuthPageShell>
   );
 }

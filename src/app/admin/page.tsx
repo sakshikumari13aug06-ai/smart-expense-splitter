@@ -4,6 +4,7 @@ import { AdminPanelClient } from "@/components/AdminPanelClient";
 import { Navbar } from "@/components/Navbar";
 import { listUsersForAdmin } from "@/lib/admin";
 import { getSessionUser } from "@/lib/auth";
+import { getOtpGatewayDiagnostics } from "@/lib/otp-delivery";
 
 async function AdminContent() {
   const user = await getSessionUser();
@@ -34,7 +35,10 @@ async function AdminContent() {
     );
   }
 
-  const overview = await listUsersForAdmin();
+  const [overview, gatewayDiagnostics] = await Promise.all([
+    listUsersForAdmin(),
+    Promise.resolve(getOtpGatewayDiagnostics()),
+  ]);
 
   return (
     <>
@@ -44,6 +48,7 @@ async function AdminContent() {
           initialOverview={overview}
           currentAdminId={user.id}
           currentAdminEmail={user.email}
+          initialGateway={gatewayDiagnostics}
         />
       </main>
     </>

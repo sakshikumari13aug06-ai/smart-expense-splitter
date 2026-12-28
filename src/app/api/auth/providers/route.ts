@@ -1,9 +1,9 @@
 import { connection, NextResponse } from "next/server";
-import { getOtpChannelAvailability } from "@/lib/otp-delivery";
+import { getOtpGatewayPublicStatus } from "@/lib/otp-delivery";
 
 export async function GET() {
   await connection();
-  return NextResponse.json(getOtpChannelAvailability(), {
+  return NextResponse.json(getOtpGatewayPublicStatus(), {
     headers: { "Cache-Control": "no-store" },
   });
 }

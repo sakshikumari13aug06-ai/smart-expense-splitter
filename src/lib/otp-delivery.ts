@@ -3,6 +3,8 @@ import nodemailer from "nodemailer";
 
 export type OtpChannel = "EMAIL" | "SMS";
 export type OtpPurpose = "REGISTER" | "LOGIN" | "RESET_PASSWORD";
+export type OtpGatewayMode = "auto" | "gmail" | "resend";
+export type ActiveEmailProvider = "GMAIL_SMTP" | "RESEND" | null;
 
 export class OtpConfigError extends Error {
   status: number;
@@ -41,20 +43,80 @@ function cleanEnvValue(raw: string | undefined): string {
   return trimmed;
 }
 
+function getGatewayMode(): OtpGatewayMode {
+  const raw = cleanEnvValue(process.env.OTP_GATEWAY_PROVIDER).toLowerCase();
+  if (raw === "gmail" || raw === "smtp") return "gmail";
+  if (raw === "resend") return "resend";
+  return "auto";
+}
+
+function getResendConfig() {
+  const apiKey = cleanEnvValue(process.env.RESEND_API_KEY);
+  const from =
+    cleanEnvValue(process.env.RESEND_FROM_EMAIL) ||
+    cleanEnvValue(process.env.EMAIL_FROM);
+  return {
+    configured: Boolean(apiKey && from),
+    apiKey,
+    from,
+  };
+}
+
+function getSmtpConfig() {
+  const host = cleanEnvValue(process.env.SMTP_HOST);
+  const user = cleanEnvValue(process.env.SMTP_USER);
+  const rawPass = cleanEnvValue(process.env.SMTP_PASS);
+  const isGmail = host.toLowerCase().includes("gmail");
+  const pass = isGmail ? rawPass.replace(/\s+/g, "") : rawPass;
+
+  const rawPort = cleanEnvValue(process.env.SMTP_PORT);
+  const defaultPort = isGmail ? 465 : 587;
+  const port = rawPort ? Number.parseInt(rawPort, 10) : defaultPort;
+  const secureFlag = cleanEnvValue(process.env.SMTP_SECURE).toLowerCase();
+  const secure =
+    port === 465 || (secureFlag !== "false" && secureFlag === "true");
+  const from =
+    cleanEnvValue(process.env.SMTP_FROM) ||
+    cleanEnvValue(process.env.EMAIL_FROM) ||
+    (user ? `SettleFlow <${user}>` : "");
+
+  return {
+    configured: Boolean(host && user && pass),
+    host,
+    port,
+    rawPort,
+    secure,
+    user,
+    pass,
+    from,
+    isGmail,
+  };
+}
+
+function maskEmailAddress(email: string): string {
+  const trimmed = email.trim();
+  const at = trimmed.indexOf("@");
+  if (at <= 0) return trimmed ? "***" : "";
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
+  return `${local.slice(0, 2)}***@${domain}`;
+}
+
 export function getOtpChannelAvailability(): {
   emailConfigured: boolean;
   smsConfigured: boolean;
 } {
-  const hasResend = Boolean(
-    cleanEnvValue(process.env.RESEND_API_KEY) &&
-      (cleanEnvValue(process.env.RESEND_FROM_EMAIL) ||
-        cleanEnvValue(process.env.EMAIL_FROM)),
-  );
-  const hasSmtp = Boolean(
-    cleanEnvValue(process.env.SMTP_HOST) &&
-      cleanEnvValue(process.env.SMTP_USER) &&
-      cleanEnvValue(process.env.SMTP_PASS),
-  );
+  const mode = getGatewayMode();
+  const resend = getResendConfig();
+  const smtp = getSmtpConfig();
+
+  const hasEmail =
+    mode === "gmail"
+      ? smtp.configured
+      : mode === "resend"
+        ? resend.configured
+        : smtp.configured || resend.configured;
+
   const hasTwilio = Boolean(
     cleanEnvValue(process.env.TWILIO_ACCOUNT_SID) &&
       cleanEnvValue(process.env.TWILIO_AUTH_TOKEN) &&
@@ -63,9 +125,120 @@ export function getOtpChannelAvailability(): {
   );
 
   return {
-    emailConfigured: hasResend || hasSmtp,
+    emailConfigured: hasEmail,
     smsConfigured: hasTwilio,
   };
+}
+
+export function getOtpGatewayPublicStatus(): {
+  emailConfigured: boolean;
+  smsConfigured: boolean;
+  gatewayMode: OtpGatewayMode;
+  activeEmailProvider: ActiveEmailProvider;
+  gmailConfigured: boolean;
+  resendConfigured: boolean;
+} {
+  const availability = getOtpChannelAvailability();
+  const mode = getGatewayMode();
+  const smtp = getSmtpConfig();
+  const resend = getResendConfig();
+
+  let activeEmailProvider: ActiveEmailProvider = null;
+  if (mode === "gmail") {
+    activeEmailProvider = smtp.configured ? "GMAIL_SMTP" : null;
+  } else if (mode === "resend") {
+    activeEmailProvider = resend.configured ? "RESEND" : null;
+  } else if (smtp.configured) {
+    activeEmailProvider = "GMAIL_SMTP";
+  } else if (resend.configured) {
+    activeEmailProvider = "RESEND";
+  }
+
+  return {
+    ...availability,
+    gatewayMode: mode,
+    activeEmailProvider,
+    gmailConfigured: smtp.configured,
+    resendConfigured: resend.configured,
+  };
+}
+
+export function getOtpGatewayDiagnostics() {
+  const pub = getOtpGatewayPublicStatus();
+  const smtp = getSmtpConfig();
+  return {
+    ...pub,
+    smtpHost: smtp.host || "smtp.gmail.com",
+    smtpPort: Number.isFinite(smtp.port) ? smtp.port : 465,
+    smtpSecure: smtp.secure,
+    maskedSenderEmail: smtp.user ? maskEmailAddress(smtp.user) : null,
+  };
+}
+
+export async function verifyGmailSmtpGateway(): Promise<{
+  ok: boolean;
+  host: string;
+  port: number;
+  secure: boolean;
+  maskedSenderEmail: string | null;
+  message: string;
+}> {
+  const smtp = getSmtpConfig();
+  if (!smtp.configured) {
+    return {
+      ok: false,
+      host: smtp.host || "smtp.gmail.com",
+      port: Number.isFinite(smtp.port) ? smtp.port : 465,
+      secure: smtp.secure,
+      maskedSenderEmail: null,
+      message:
+        "Gmail SMTP credentials are incomplete. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.",
+    };
+  }
+  if (!Number.isFinite(smtp.port) || smtp.port <= 0) {
+    return {
+      ok: false,
+      host: smtp.host,
+      port: 0,
+      secure: smtp.secure,
+      maskedSenderEmail: maskEmailAddress(smtp.user),
+      message: `Invalid SMTP_PORT ("${smtp.rawPort}"). Use 465 (TLS) or 587 (STARTTLS).`,
+    };
+  }
+
+  const transporter = nodemailer.createTransport({
+    host: smtp.host,
+    port: smtp.port,
+    secure: smtp.secure,
+    auth: { user: smtp.user, pass: smtp.pass },
+  });
+
+  try {
+    await transporter.verify();
+    return {
+      ok: true,
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      maskedSenderEmail: maskEmailAddress(smtp.user),
+      message: `Gmail SMTP connected cleanly via ${smtp.host}:${smtp.port} (${smtp.secure ? "TLS" : "STARTTLS"}). Ready to dispatch OTPs directly from your Gmail.`,
+    };
+  } catch (err) {
+    const smtpErr = err as { code?: string; responseCode?: number; message?: string };
+    const code = smtpErr?.code;
+    const msg =
+      code === "EAUTH" || smtpErr?.responseCode === 535
+        ? "Gmail rejected SMTP login (535 EAUTH). Verify SMTP_USER matches the Gmail account that generated your 16-character Google App Password (SMTP_PASS)."
+        : `Gmail SMTP verification failed${code ? ` (${code})` : ""}: ${smtpErr?.message ?? "Unknown error"}`;
+    return {
+      ok: false,
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      maskedSenderEmail: maskEmailAddress(smtp.user),
+      message: msg,
+    };
+  }
 }
 
 function getPurposeTitle(purpose: OtpPurpose): string {
@@ -103,11 +276,8 @@ function buildEmailHtml(
 }
 
 async function sendEmailViaResend(payload: SendOtpPayload): Promise<void> {
-  const apiKey = cleanEnvValue(process.env.RESEND_API_KEY);
-  const from =
-    cleanEnvValue(process.env.RESEND_FROM_EMAIL) ||
-    cleanEnvValue(process.env.EMAIL_FROM);
-  if (!apiKey || !from) {
+  const { configured, apiKey, from } = getResendConfig();
+  if (!configured) {
     throw new OtpConfigError(
       "Resend email credentials are missing. Configure RESEND_API_KEY and RESEND_FROM_EMAIL.",
     );
@@ -141,17 +311,10 @@ async function sendEmailViaResend(payload: SendOtpPayload): Promise<void> {
 }
 
 async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
-  const host = cleanEnvValue(process.env.SMTP_HOST);
-  const user = cleanEnvValue(process.env.SMTP_USER);
-  const rawPass = cleanEnvValue(process.env.SMTP_PASS);
-  const isGmail = host.toLowerCase().includes("gmail");
-  const pass = isGmail ? rawPass.replace(/\s+/g, "") : rawPass;
+  const { configured, host, port, rawPort, secure, user, pass, from } =
+    getSmtpConfig();
 
-  const rawPort = cleanEnvValue(process.env.SMTP_PORT);
-  const defaultPort = isGmail ? 465 : 587;
-  const port = rawPort ? Number.parseInt(rawPort, 10) : defaultPort;
-
-  if (!host || !user || !pass) {
+  if (!configured) {
     throw new OtpConfigError(
       "Email OTP delivery is not configured on the server. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS (or RESEND_API_KEY + RESEND_FROM_EMAIL).",
     );
@@ -161,15 +324,6 @@ async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
       `Invalid SMTP_PORT configuration ("${rawPort}"). Use 465 (SSL/TLS) or 587 (STARTTLS).`,
     );
   }
-
-  const secureFlag = cleanEnvValue(process.env.SMTP_SECURE).toLowerCase();
-  const secure =
-    port === 465 || (secureFlag !== "false" && secureFlag === "true");
-
-  const from =
-    cleanEnvValue(process.env.SMTP_FROM) ||
-    cleanEnvValue(process.env.EMAIL_FROM) ||
-    `SettleFlow <${user}>`;
 
   const transporter = nodemailer.createTransport({
     host,
@@ -253,28 +407,68 @@ async function sendSmsViaTwilio(payload: SendOtpPayload): Promise<void> {
   }
 }
 
-export async function deliverOtp(payload: SendOtpPayload): Promise<void> {
+export async function deliverOtpWithMeta(payload: SendOtpPayload): Promise<{
+  dispatchedVia: "GMAIL_SMTP" | "RESEND" | "TWILIO_SMS";
+  fallbackUsed: boolean;
+}> {
   if (payload.channel === "EMAIL") {
-    if (
-      cleanEnvValue(process.env.RESEND_API_KEY) &&
-      (cleanEnvValue(process.env.RESEND_FROM_EMAIL) ||
-        cleanEnvValue(process.env.EMAIL_FROM))
-    ) {
+    const mode = getGatewayMode();
+    const smtp = getSmtpConfig();
+    const resend = getResendConfig();
+
+    if (mode === "resend") {
+      if (!resend.configured) {
+        throw new OtpConfigError(
+          "Resend email credentials are missing. Configure RESEND_API_KEY and RESEND_FROM_EMAIL.",
+        );
+      }
       await sendEmailViaResend(payload);
-      return;
+      return { dispatchedVia: "RESEND", fallbackUsed: false };
     }
-    if (
-      cleanEnvValue(process.env.SMTP_HOST) &&
-      cleanEnvValue(process.env.SMTP_USER) &&
-      cleanEnvValue(process.env.SMTP_PASS)
-    ) {
+
+    if (mode === "gmail") {
+      if (!smtp.configured) {
+        throw new OtpConfigError(
+          "Gmail SMTP gateway credentials are incomplete. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.",
+        );
+      }
       await sendEmailViaSmtp(payload);
-      return;
+      return { dispatchedVia: "GMAIL_SMTP", fallbackUsed: false };
     }
+
+    // Auto mode: prioritize Gmail SMTP dispatch first; if Gmail fails and Resend is
+    // configured as backup, fall back cleanly so users still receive their OTP.
+    if (smtp.configured) {
+      try {
+        await sendEmailViaSmtp(payload);
+        return { dispatchedVia: "GMAIL_SMTP", fallbackUsed: false };
+      } catch (gmailErr) {
+        if (resend.configured) {
+          console.warn(
+            "[otp-gateway] Gmail SMTP dispatch failed, falling back to Resend:",
+            (gmailErr as Error).message,
+          );
+          await sendEmailViaResend(payload);
+          return { dispatchedVia: "RESEND", fallbackUsed: true };
+        }
+        throw gmailErr;
+      }
+    }
+
+    if (resend.configured) {
+      await sendEmailViaResend(payload);
+      return { dispatchedVia: "RESEND", fallbackUsed: false };
+    }
+
     throw new OtpConfigError(
       "Email OTP delivery is not configured on the server. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS (or RESEND_API_KEY + RESEND_FROM_EMAIL).",
     );
   }
 
   await sendSmsViaTwilio(payload);
+  return { dispatchedVia: "TWILIO_SMS", fallbackUsed: false };
+}
+
+export async function deliverOtp(payload: SendOtpPayload): Promise<void> {
+  await deliverOtpWithMeta(payload);
 }

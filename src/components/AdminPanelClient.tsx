@@ -14,12 +14,26 @@ import {
   Phone,
   RefreshCw,
   Search,
+  Send,
   ShieldCheck,
   Trash2,
   Users,
   X,
 } from "lucide-react";
 import type { AdminUserRecord, AdminUsersOverview } from "@/lib/admin";
+
+export interface OtpGatewayDiagnosticsView {
+  emailConfigured: boolean;
+  smsConfigured: boolean;
+  gatewayMode: "auto" | "gmail" | "resend";
+  activeEmailProvider: "GMAIL_SMTP" | "RESEND" | null;
+  gmailConfigured: boolean;
+  resendConfigured: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  maskedSenderEmail: string | null;
+}
 
 type FilterMode = "ALL" | "VERIFIED" | "UNVERIFIED";
 
@@ -78,12 +92,20 @@ export function AdminPanelClient({
   initialOverview,
   currentAdminId,
   currentAdminEmail,
+  initialGateway,
 }: {
   initialOverview: AdminUsersOverview;
   currentAdminId: string;
   currentAdminEmail: string;
+  initialGateway: OtpGatewayDiagnosticsView;
 }) {
   const [overview, setOverview] = useState<AdminUsersOverview>(initialOverview);
+  const [gateway, setGateway] = useState<OtpGatewayDiagnosticsView>(initialGateway);
+  const [gatewayBusy, setGatewayBusy] = useState<"verify" | "send_test" | null>(null);
+  const [gatewayNotice, setGatewayNotice] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
   const [search, setSearch] = useState("");
   const [filterMode, setFilterMode] = useState<FilterMode>("ALL");
   const [refreshing, setRefreshing] = useState(false);
@@ -194,6 +216,49 @@ export function AdminPanelClient({
     }
   }
 
+  async function handleGatewayAction(action: "verify" | "send_test") {
+    setGatewayBusy(action);
+    setGatewayNotice(null);
+    try {
+      const res = await fetch("/api/admin/otp-gateway", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (data.diagnostics) {
+        setGateway(data.diagnostics);
+      }
+      if (!res.ok) {
+        setGatewayNotice({
+          ok: false,
+          message: data.error ?? "Gateway check failed.",
+        });
+        return;
+      }
+      if (action === "verify" && data.verification) {
+        setGatewayNotice({
+          ok: Boolean(data.verification.ok),
+          message: data.verification.message,
+        });
+      } else {
+        setGatewayNotice({
+          ok: true,
+          message: `Test OTP dispatched to ${data.target} via ${data.dispatchedVia}${
+            data.fallbackUsed ? " (Gmail fallback)" : ""
+          }.`,
+        });
+      }
+    } catch {
+      setGatewayNotice({
+        ok: false,
+        message: "Network error checking OTP Gateway.",
+      });
+    } finally {
+      setGatewayBusy(null);
+    }
+  }
+
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Header */}
@@ -283,6 +348,84 @@ export function AdminPanelClient({
             <p className="mt-1 text-xs text-slate-500">{card.sub}</p>
           </motion.div>
         ))}
+      </div>
+
+      {/* Gmail OTP Gateway Card */}
+      <div className="mt-6 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold text-slate-900">
+                Gmail &amp; Email OTP Gateway
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  gateway.emailConfigured
+                    ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border border-amber-200 bg-amber-50 text-amber-800"
+                }`}
+              >
+                {gateway.activeEmailProvider === "GMAIL_SMTP"
+                  ? "Primary: Gmail SMTP"
+                  : gateway.activeEmailProvider === "RESEND"
+                    ? "Active: Resend API"
+                    : "Not Configured"}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-slate-600">
+              Host: <span className="font-mono">{gateway.smtpHost}:{gateway.smtpPort}</span>{" "}
+              ({gateway.smtpSecure ? "TLS" : "STARTTLS"}) · Sender:{" "}
+              <span className="font-semibold">
+                {gateway.maskedSenderEmail ?? "Not set (SMTP_USER missing)"}
+              </span>{" "}
+              · Backup Resend:{" "}
+              <span className="font-semibold">
+                {gateway.resendConfigured ? "Ready" : "Off"}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={gatewayBusy !== null}
+              onClick={() => handleGatewayAction("verify")}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-60"
+            >
+              {gatewayBusy === "verify" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+              )}
+              Test Gmail Connection
+            </button>
+            <button
+              type="button"
+              disabled={gatewayBusy !== null || !gateway.emailConfigured}
+              onClick={() => handleGatewayAction("send_test")}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {gatewayBusy === "send_test" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Send className="h-3.5 w-3.5" />
+              )}
+              Send Test OTP
+            </button>
+          </div>
+        </div>
+
+        {gatewayNotice && (
+          <div
+            className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+              gatewayNotice.ok
+                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                : "border-rose-200 bg-rose-50 text-rose-800"
+            }`}
+          >
+            {gatewayNotice.message}
+          </div>
+        )}
       </div>
 
       {/* Feedback Banner */}

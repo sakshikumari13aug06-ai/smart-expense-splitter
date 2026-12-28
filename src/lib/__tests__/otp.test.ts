@@ -14,7 +14,14 @@ import {
   resendOtpChallenge,
   verifyOtpChallenge,
 } from "../otp";
-import { getOtpChannelAvailability, OtpConfigError, deliverOtp } from "../otp-delivery";
+import {
+  deliverOtp,
+  deliverOtpWithMeta,
+  getOtpChannelAvailability,
+  getOtpGatewayDiagnostics,
+  getOtpGatewayPublicStatus,
+  OtpConfigError,
+} from "../otp-delivery";
 
 interface ChallengeRow {
   id: string;
@@ -489,6 +496,69 @@ describe("Backend OTP security lifecycle", () => {
       });
     } finally {
       createTransportSpy.mockRestore();
+      process.env = prevEnv;
+    }
+  });
+
+  it("prioritizes Gmail SMTP in OTP gateway auto mode and falls back to Resend only when backup is configured", async () => {
+    const prevEnv = { ...process.env };
+    const origFetch = globalThis.fetch;
+    process.env.OTP_GATEWAY_PROVIDER = "auto";
+    process.env.SMTP_HOST = "smtp.gmail.com";
+    process.env.SMTP_PORT = "465";
+    process.env.SMTP_SECURE = "true";
+    process.env.SMTP_USER = "gateway@gmail.com";
+    process.env.SMTP_PASS = "abcd efgh ijkl mnop";
+    process.env.RESEND_API_KEY = "re_test_key";
+    process.env.RESEND_FROM_EMAIL = "SettleFlow <no-reply@example.com>";
+
+    const sendMailSpy = vi
+      .fn()
+      .mockResolvedValueOnce({ messageId: "gmail-ok" })
+      .mockRejectedValueOnce(Object.assign(new Error("535"), { code: "EAUTH", responseCode: 535 }));
+    const createTransportSpy = vi
+      .spyOn(nodemailer, "createTransport")
+      .mockReturnValue({
+        sendMail: sendMailSpy,
+      } as unknown as ReturnType<typeof nodemailer.createTransport>);
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: "re_1" }), { status: 200 }));
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    try {
+      expect(getOtpGatewayPublicStatus()).toMatchObject({
+        emailConfigured: true,
+        activeEmailProvider: "GMAIL_SMTP",
+        gmailConfigured: true,
+        resendConfigured: true,
+      });
+      expect(getOtpGatewayDiagnostics().maskedSenderEmail).toBe("ga***@gmail.com");
+
+      // First call uses Gmail SMTP directly
+      const first = await deliverOtpWithMeta({
+        channel: "EMAIL",
+        target: "user@example.com",
+        otp: "112233",
+        purpose: "REGISTER",
+        expiresInMinutes: 5,
+      });
+      expect(first).toEqual({ dispatchedVia: "GMAIL_SMTP", fallbackUsed: false });
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // If Gmail SMTP rejects and Resend backup is present in auto mode, fails over cleanly
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const second = await deliverOtpWithMeta({
+        channel: "EMAIL",
+        target: "user@example.com",
+        otp: "445566",
+        purpose: "LOGIN",
+        expiresInMinutes: 5,
+      });
+      warnSpy.mockRestore();
+      expect(second).toEqual({ dispatchedVia: "RESEND", fallbackUsed: true });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      createTransportSpy.mockRestore();
+      globalThis.fetch = origFetch;
       process.env = prevEnv;
     }
   });
