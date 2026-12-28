@@ -24,8 +24,14 @@ async function runIdempotentPostgresAuthDdl(): Promise<void> {
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mobileVerifiedAt" TIMESTAMP(3)`,
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true`,
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "upiId" TEXT`,
+    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "notifyOnExpense" BOOLEAN NOT NULL DEFAULT true`,
+    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "notifyOnEmail" BOOLEAN NOT NULL DEFAULT true`,
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "lastLoginAt" TIMESTAMP(3)`,
+    `ALTER TABLE "Group" ADD COLUMN IF NOT EXISTS "budgetCents" INTEGER`,
     `ALTER TABLE "GroupMember" ADD COLUMN IF NOT EXISTS "upiId" TEXT`,
+    `ALTER TABLE "Expense" ADD COLUMN IF NOT EXISTS "originalCurrency" TEXT`,
+    `ALTER TABLE "Expense" ADD COLUMN IF NOT EXISTS "originalAmountCents" INTEGER`,
+    `ALTER TABLE "Expense" ADD COLUMN IF NOT EXISTS "fxRateScale" INTEGER`,
     `ALTER TABLE "Expense" ADD COLUMN IF NOT EXISTS "receiptDataUrl" TEXT`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "User_mobileNumber_key" ON "User"("mobileNumber")`,
     `CREATE TABLE IF NOT EXISTS "UserSession" (
@@ -125,6 +131,22 @@ async function runIdempotentPostgresAuthDdl(): Promise<void> {
       CONSTRAINT "RecurringExpenseRule_groupId_fkey" FOREIGN KEY ("groupId") REFERENCES "Group"("id") ON DELETE CASCADE ON UPDATE CASCADE
     )`,
     `CREATE INDEX IF NOT EXISTS "RecurringExpenseRule_groupId_nextDueAt_idx" ON "RecurringExpenseRule"("groupId", "nextDueAt")`,
+    `CREATE TABLE IF NOT EXISTS "GroupActivityComment" (
+      "id" TEXT NOT NULL,
+      "groupId" TEXT NOT NULL,
+      "expenseId" TEXT,
+      "userId" TEXT NOT NULL,
+      "authorName" TEXT NOT NULL,
+      "kind" TEXT NOT NULL DEFAULT 'COMMENT',
+      "body" TEXT NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "GroupActivityComment_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "GroupActivityComment_groupId_fkey" FOREIGN KEY ("groupId") REFERENCES "Group"("id") ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT "GroupActivityComment_expenseId_fkey" FOREIGN KEY ("expenseId") REFERENCES "Expense"("id") ON DELETE SET NULL ON UPDATE CASCADE,
+      CONSTRAINT "GroupActivityComment_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS "GroupActivityComment_groupId_createdAt_idx" ON "GroupActivityComment"("groupId", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "GroupActivityComment_expenseId_idx" ON "GroupActivityComment"("expenseId")`,
   ];
 
   for (const sql of statements) {

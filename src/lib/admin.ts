@@ -3,7 +3,12 @@ import type { PrismaClient } from "@prisma/client";
 import { getConfiguredAdminEmails, isAdminEmail } from "./admin-config";
 import { AuthError, getSessionUser, type SessionUser } from "./auth";
 import { withPostgresAuthSchemaSync } from "./db-compat";
+import { escapeCsvCell } from "./export";
 import { DomainError } from "./groups";
+import {
+  deliverNotificationEmailWithMeta,
+  getOtpChannelAvailability,
+} from "./otp-delivery";
 import { prisma } from "./prisma";
 
 export interface AdminUserRecord {
@@ -319,6 +324,9 @@ export async function deleteUserByAdmin(
         targetUser.email,
         ...(targetUser.mobileNumber ? [targetUser.mobileNumber] : []),
       ];
+      await tx.groupActivityComment.deleteMany({
+        where: { userId: cleanTargetId },
+      });
       await tx.loginAuditEvent.deleteMany({ where: { userId: cleanTargetId } });
       await tx.userNotification.deleteMany({ where: { userId: cleanTargetId } });
       await tx.userSession.deleteMany({ where: { userId: cleanTargetId } });
@@ -387,8 +395,157 @@ export async function setUserActiveStatusByAdmin(
       return user;
     });
 
+    if (db === prisma) {
+      const title = isActive
+        ? "Your SettleFlow account has been reactivated"
+        : "Your SettleFlow account has been suspended";
+      const message = isActive
+        ? `Administrator (${actorUser.email}) reactivated your access. You can sign in normally.`
+        : `Administrator (${actorUser.email}) suspended this account and signed out active sessions.`;
+      await prisma.userNotification
+        .create({
+          data: {
+            userId: cleanTargetId,
+            title,
+            message,
+            category: "SECURITY",
+            channel: "BOTH",
+            dispatchedByEmail: actorUser.email,
+            emailDelivered: false,
+          },
+        })
+        .catch(() => undefined);
+
+      if (getOtpChannelAvailability().emailConfigured) {
+        await deliverNotificationEmailWithMeta({
+          to: targetUser.email,
+          title,
+          message,
+          categoryLabel: "Security Alert",
+        }).catch(() => undefined);
+      }
+    }
+
     return updated;
   });
+}
+
+export async function bulkManageUsersByAdmin(
+  action: "SUSPEND" | "REACTIVATE" | "DELETE",
+  userIds: string[],
+  actorUser: Pick<SessionUser, "id" | "email">,
+): Promise<{
+  processedCount: number;
+  skippedCount: number;
+  errors: string[];
+}> {
+  let processedCount = 0;
+  let skippedCount = 0;
+  const errors: string[] = [];
+
+  for (const id of Array.from(new Set(userIds))) {
+    try {
+      if (action === "DELETE") {
+        await deleteUserByAdmin(id, actorUser);
+      } else {
+        await setUserActiveStatusByAdmin(
+          id,
+          action === "REACTIVATE",
+          actorUser,
+        );
+      }
+      processedCount += 1;
+    } catch (err) {
+      skippedCount += 1;
+      errors.push((err as Error).message);
+    }
+  }
+
+  return { processedCount, skippedCount, errors };
+}
+
+export function buildAdminActivityTrend(
+  users: AdminUserRecord[],
+  audits: LoginAuditRecord[],
+  days = 7,
+): { dateKey: string; label: string; signups: number; logins: number }[] {
+  const buckets = new Map<
+    string,
+    { dateKey: string; label: string; signups: number; logins: number }
+  >();
+  const now = new Date();
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - i));
+    const dateKey = d.toISOString().slice(0, 10);
+    const label = d.toLocaleDateString("en-IN", {
+      day: "2-digit",
+      month: "short",
+      timeZone: "UTC",
+    });
+    buckets.set(dateKey, { dateKey, label, signups: 0, logins: 0 });
+  }
+
+  for (const u of users) {
+    const key = u.createdAt.slice(0, 10);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.signups += 1;
+  }
+  for (const a of audits) {
+    const key = a.createdAt.slice(0, 10);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.logins += 1;
+  }
+  return Array.from(buckets.values());
+}
+
+export async function generateAdminCsvExport(
+  kind: "users" | "audits",
+): Promise<string> {
+  if (kind === "audits") {
+    const audits = await listRecentLoginAuditsForAdmin(200);
+    const rows = [
+      ["Event ID", "Name", "Email", "Method", "IP Address", "Client", "Timestamp"],
+      ...audits.map((a) => [
+        a.id,
+        a.userName,
+        a.userEmail,
+        a.method,
+        a.ipAddress ?? "",
+        a.userAgent ?? "",
+        a.createdAt,
+      ]),
+    ];
+    return rows.map((r) => r.map(escapeCsvCell).join(",")).join("\n");
+  }
+
+  const overview = await listUsersForAdmin();
+  const rows = [
+    [
+      "User ID",
+      "Name",
+      "Email",
+      "Mobile",
+      "Status",
+      "Verified",
+      "Groups",
+      "Expenses",
+      "Last Login",
+      "Joined",
+    ],
+    ...overview.users.map((u) => [
+      u.id,
+      u.name,
+      u.email,
+      u.mobileNumber ?? "",
+      u.isActive ? "Active" : "Suspended",
+      u.emailVerifiedAt || u.mobileVerifiedAt ? "Yes" : "No",
+      u.counts.memberships,
+      u.counts.createdExpenses,
+      u.lastLoginAt ?? "Never",
+      u.createdAt,
+    ]),
+  ];
+  return rows.map((r) => r.map(escapeCsvCell).join(",")).join("\n");
 }
 
 export async function listRecentLoginAuditsForAdmin(

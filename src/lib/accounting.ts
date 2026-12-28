@@ -523,3 +523,110 @@ export function analyzeGroupLedger(
     timeline,
   };
 }
+
+export interface ItemizedLineInput {
+  name: string;
+  amountCents: number;
+  participantIds: string[];
+}
+
+/**
+ * Splits line items by item participants and distributes GST/Tax + Tip proportionally
+ * by each member's pre-tax subtotal using deterministic largest-remainder cent allocation.
+ */
+export function computeItemizedShares(input: {
+  items: ItemizedLineInput[];
+  taxPercent?: number;
+  tipCents?: number;
+  memberIds: string[];
+}): {
+  totalCents: number;
+  subtotalCents: number;
+  taxCents: number;
+  tipCents: number;
+  shares: { memberId: string; owedCents: number }[];
+} {
+  const validItems = input.items.filter((i) => i.amountCents > 0);
+  if (validItems.length === 0) {
+    throw new Error("Add at least one itemized entry with a positive price.");
+  }
+
+  const perMemberSubtotal = new Map<string, number>();
+  for (const id of input.memberIds) {
+    perMemberSubtotal.set(id, 0);
+  }
+
+  let subtotalCents = 0;
+  for (const item of validItems) {
+    const shares = computeEqualShares(item.amountCents, item.participantIds);
+    subtotalCents += item.amountCents;
+    for (const s of shares) {
+      perMemberSubtotal.set(
+        s.memberId,
+        (perMemberSubtotal.get(s.memberId) ?? 0) + s.owedCents,
+      );
+    }
+  }
+
+  const taxPct = Math.max(0, Math.min(100, input.taxPercent ?? 0));
+  const taxCents = Math.round((subtotalCents * taxPct) / 100);
+  const tipCents = Math.max(0, Math.round(input.tipCents ?? 0));
+  const extraCents = taxCents + tipCents;
+  const totalCents = subtotalCents + extraCents;
+
+  const activeEntries = Array.from(perMemberSubtotal.entries()).filter(
+    ([, sub]) => sub > 0,
+  );
+  if (extraCents === 0 || activeEntries.length === 0 || subtotalCents <= 0) {
+    return {
+      totalCents,
+      subtotalCents,
+      taxCents,
+      tipCents,
+      shares: input.memberIds.map((memberId) => ({
+        memberId,
+        owedCents: perMemberSubtotal.get(memberId) ?? 0,
+      })),
+    };
+  }
+
+  // Largest-remainder apportionment of (tax + tip) across members proportional to subtotal
+  const distributedExtra = new Map<string, number>();
+  let assignedExtra = 0;
+  const remainders: { memberId: string; rem: number }[] = [];
+
+  for (const [memberId, sub] of activeEntries) {
+    const exact = (extraCents * sub) / subtotalCents;
+    const base = Math.floor(exact);
+    distributedExtra.set(memberId, base);
+    assignedExtra += base;
+    remainders.push({ memberId, rem: exact - base });
+  }
+
+  remainders.sort((a, b) =>
+    b.rem !== a.rem ? b.rem - a.rem : a.memberId.localeCompare(b.memberId),
+  );
+  const remainingPaise = extraCents - assignedExtra;
+  for (let i = 0; i < remainingPaise; i++) {
+    const target = remainders[i % remainders.length];
+    if (target) {
+      distributedExtra.set(
+        target.memberId,
+        (distributedExtra.get(target.memberId) ?? 0) + 1,
+      );
+    }
+  }
+
+  return {
+    totalCents,
+    subtotalCents,
+    taxCents,
+    tipCents,
+    shares: input.memberIds.map((memberId) => ({
+      memberId,
+      owedCents:
+        (perMemberSubtotal.get(memberId) ?? 0) +
+        (distributedExtra.get(memberId) ?? 0),
+    })),
+  };
+}

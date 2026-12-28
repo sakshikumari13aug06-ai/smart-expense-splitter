@@ -143,3 +143,35 @@ export async function deleteRecurringRuleFromGroup(
     await prisma.recurringExpenseRule.delete({ where: { id: rule.id } });
   });
 }
+
+export async function processDueRecurringRules(limit = 50): Promise<{
+  processedCount: number;
+  failedCount: number;
+}> {
+  return withPostgresAuthSchemaSync(async () => {
+    const now = new Date();
+    const dueRules = await prisma.recurringExpenseRule.findMany({
+      where: { isActive: true, nextDueAt: { lte: now } },
+      orderBy: { nextDueAt: "asc" },
+      take: limit,
+    });
+
+    let processedCount = 0;
+    let failedCount = 0;
+
+    for (const rule of dueRules) {
+      try {
+        await triggerRecurringRuleInGroup(
+          rule.groupId,
+          rule.id,
+          rule.createdByUserId,
+        );
+        processedCount += 1;
+      } catch {
+        failedCount += 1;
+      }
+    }
+
+    return { processedCount, failedCount };
+  });
+}

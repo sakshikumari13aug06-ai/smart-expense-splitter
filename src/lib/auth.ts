@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { isAdminEmail } from "./admin-config";
 import { withPostgresAuthSchemaSync } from "./db-compat";
+import { deliverNotificationEmailWithMeta, getOtpChannelAvailability } from "./otp-delivery";
 import { prisma } from "./prisma";
 import {
   SESSION_COOKIE_NAME,
@@ -84,6 +85,17 @@ export async function createUserSession(
   const method = meta?.method ?? "PASSWORD";
 
   const loggedInAt = new Date();
+  const previousLogin =
+    method !== "REGISTER"
+      ? await withPostgresAuthSchemaSync(() =>
+          prisma.loginAuditEvent.findFirst({
+            where: { userId },
+            orderBy: { createdAt: "desc" },
+            select: { ipAddress: true, userAgent: true },
+          }),
+        ).catch(() => null)
+      : null;
+
   await withPostgresAuthSchemaSync(() =>
     Promise.all([
       prisma.userSession.create({
@@ -108,6 +120,44 @@ export async function createUserSession(
       }),
     ]),
   );
+
+  // Security notice when an existing account signs in from a different IP or browser/device
+  if (
+    previousLogin &&
+    ((ipAddress && previousLogin.ipAddress && ipAddress !== previousLogin.ipAddress) ||
+      (userAgent && previousLogin.userAgent && userAgent !== previousLogin.userAgent))
+  ) {
+    void (async () => {
+      try {
+        const userRecord = await prisma.user.findUnique({
+          where: { id: userId },
+          select: { email: true, notifyOnEmail: true },
+        });
+        if (!userRecord) return;
+        const deviceSummary = userAgent?.slice(0, 90) || "Unknown device";
+        const msg = `New sign-in detected (${method}) from ${ipAddress ?? "unknown IP"} · ${deviceSummary}.`;
+        await prisma.userNotification.create({
+          data: {
+            userId,
+            title: "New sign-in device detected",
+            message: msg,
+            category: "SECURITY",
+            channel: "IN_APP",
+          },
+        });
+        if (userRecord.notifyOnEmail && getOtpChannelAvailability().emailConfigured) {
+          await deliverNotificationEmailWithMeta({
+            to: userRecord.email,
+            title: "Security Alert: New Sign-In Detected",
+            message: msg,
+            categoryLabel: "Security Alert",
+          }).catch(() => undefined);
+        }
+      } catch {
+        // Non-blocking security notice
+      }
+    })();
+  }
 
   const [store, secure] = await Promise.all([
     cookies(),

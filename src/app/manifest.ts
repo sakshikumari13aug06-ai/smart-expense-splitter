@@ -10,9 +10,23 @@ export default function manifest(): MetadataRoute.Manifest {
     scope: "/",
     display: "standalone",
     orientation: "any",
-    background_color: "#f8fafc",
-    theme_color: "#059669",
+    background_color: "#f5f6f4",
+    theme_color: "#0B1411",
     categories: ["finance", "productivity", "utilities"],
+    shortcuts: [
+      {
+        name: "My Groups",
+        short_name: "Groups",
+        url: "/dashboard",
+        icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+      },
+      {
+        name: "Account Settings",
+        short_name: "Settings",
+        url: "/settings",
+        icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+      },
+    ],
     icons: [
       {
         src: "/icons/icon-192.png",

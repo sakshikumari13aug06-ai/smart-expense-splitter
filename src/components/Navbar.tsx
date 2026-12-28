@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { LayoutDashboard, LogOut, Scale, ShieldCheck } from "lucide-react";
+import { LayoutDashboard, LogOut, Scale, Settings, ShieldCheck } from "lucide-react";
 import { DeviceAccessButton } from "./DeviceAccessModal";
 import { NotificationBell } from "./NotificationBell";
 
@@ -56,6 +56,13 @@ export function Navbar({ user }: { user: NavbarUser | null }) {
                 <LayoutDashboard className="h-4 w-4" />
                 Groups
               </Link>
+              <Link
+                href="/settings"
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium text-slate-600 transition hover:bg-slate-100/80 hover:text-slate-900"
+              >
+                <Settings className="h-4 w-4" />
+                Settings
+              </Link>
               {user.isAdmin && (
                 <Link
                   href="/admin"
@@ -83,20 +90,28 @@ export function Navbar({ user }: { user: NavbarUser | null }) {
           {user && <NotificationBell />}
           {user ? (
             <>
-              <div className="hidden sm:flex flex-col items-end text-right">
+              <Link
+                href="/settings"
+                title="Profile & Settings"
+                className="hidden sm:flex flex-col items-end text-right rounded-lg px-2 py-1 transition hover:bg-slate-100/70"
+              >
                 <span className="text-sm font-semibold text-slate-900">
                   {user.name}
                 </span>
                 <span className="text-xs text-slate-500">{user.email}</span>
-              </div>
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white ring-2 ring-emerald-500/20">
+              </Link>
+              <Link
+                href="/settings"
+                aria-label="Account Settings"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-xs font-semibold text-white ring-2 ring-emerald-500/20"
+              >
                 {user.name
                   .split(" ")
                   .map((p) => p[0])
                   .join("")
                   .slice(0, 2)
                   .toUpperCase()}
-              </div>
+              </Link>
               <button
                 type="button"
                 onClick={handleLogout}

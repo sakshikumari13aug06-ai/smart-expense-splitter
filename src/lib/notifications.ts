@@ -342,9 +342,18 @@ export async function notifyUsersInApp(
 ): Promise<number> {
   if (entries.length === 0) return 0;
   try {
-    await withPostgresAuthSchemaSync(() =>
-      db.userNotification.createMany({
-        data: entries.map((entry) => ({
+    return await withPostgresAuthSchemaSync(async () => {
+      const userIds = Array.from(new Set(entries.map((e) => e.userId)));
+      const prefs = await db.user.findMany({
+        where: { id: { in: userIds }, notifyOnExpense: true },
+        select: { id: true },
+      });
+      const allowedIds = new Set(prefs.map((p) => p.id));
+      const filtered = entries.filter((e) => allowedIds.has(e.userId));
+      if (filtered.length === 0) return 0;
+
+      await db.userNotification.createMany({
+        data: filtered.map((entry) => ({
           userId: entry.userId,
           title: entry.title.trim().slice(0, 120),
           message: entry.message.trim().slice(0, 2000),
@@ -353,9 +362,9 @@ export async function notifyUsersInApp(
           dispatchedByEmail: entry.dispatchedByEmail ?? null,
           emailDelivered: false,
         })),
-      }),
-    );
-    return entries.length;
+      });
+      return filtered.length;
+    });
   } catch {
     // Non-blocking: domain actions like adding expenses never fail if notification write fails
     return 0;

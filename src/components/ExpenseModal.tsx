@@ -2,10 +2,11 @@
 
 import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Calculator, ImagePlus, Loader2, Percent, ReceiptText, Trash2, X } from "lucide-react";
+import { Calculator, Globe2, ImagePlus, ListPlus, Loader2, Percent, Plus, ReceiptText, Trash2, X } from "lucide-react";
 import {
   computeEqualShares,
   computeExactShares,
+  computeItemizedShares,
   computePercentShares,
   EXPENSE_CATEGORIES,
   formatCents,
@@ -17,6 +18,7 @@ import {
   type SplitType,
 } from "@/lib/accounting";
 import type { GroupWorkspaceData } from "@/lib/groups";
+import { enqueueOfflineExpense } from "@/lib/offline-queue";
 import { GroupCalculatorModal } from "./GroupCalculatorModal";
 
 interface ExpenseModalProps {
@@ -29,6 +31,7 @@ interface ExpenseModalProps {
   initialSplitType?: SplitType;
   onClose: () => void;
   onSaved: () => void;
+  onQueuedOffline?: () => void;
 }
 
 export function ExpenseModal({
@@ -41,6 +44,7 @@ export function ExpenseModal({
   initialSplitType,
   onClose,
   onSaved,
+  onQueuedOffline,
 }: ExpenseModalProps) {
   const [description, setDescription] = useState(
     editingExpense?.description ?? "",
@@ -73,6 +77,41 @@ export function ExpenseModal({
   const [subtotalInput, setSubtotalInput] = useState("");
   const [taxPercentInput, setTaxPercentInput] = useState("5");
   const [tipInput, setTipInput] = useState("0");
+
+  // Multi-currency FX conversion
+  const [showFxConverter, setShowFxConverter] = useState(
+    Boolean(editingExpense?.originalCurrency),
+  );
+  const [fxCurrency, setFxCurrency] = useState<string>(
+    editingExpense?.originalCurrency ?? (currency === "USD" ? "INR" : "USD"),
+  );
+  const [fxOriginalAmount, setFxOriginalAmount] = useState<string>(
+    editingExpense?.originalAmountCents
+      ? formatCentsPlain(editingExpense.originalAmountCents)
+      : "",
+  );
+  const [fxRateInput, setFxRateInput] = useState<string>(
+    editingExpense?.fxRateScale
+      ? (editingExpense.fxRateScale / 10000).toString()
+      : currency === "INR"
+        ? "85.50"
+        : "1.00",
+  );
+
+  // Itemized receipt bill splitter helper
+  const [showItemizedHelper, setShowItemizedHelper] = useState(false);
+  const [itemRows, setItemRows] = useState<
+    { id: string; name: string; price: string; participantIds: string[] }[]
+  >([
+    {
+      id: "item_1",
+      name: "",
+      price: "",
+      participantIds: members.map((m) => m.id),
+    },
+  ]);
+  const [itemTaxPct, setItemTaxPct] = useState("5");
+  const [itemTip, setItemTip] = useState("0");
 
   const [participantIds, setParticipantIds] = useState<string[]>(() => {
     if (editingExpense && editingExpense.shares.length > 0) {
@@ -451,6 +490,47 @@ export function ExpenseModal({
     }
   }
 
+  function applyFxConversion() {
+    const orig = Number.parseFloat(fxOriginalAmount) || 0;
+    const rate = Number.parseFloat(fxRateInput) || 0;
+    if (orig <= 0 || rate <= 0) {
+      setError("Enter a valid foreign amount and conversion rate.");
+      return;
+    }
+    setError(null);
+    setAmount((orig * rate).toFixed(2));
+  }
+
+  function applyItemizedSplit() {
+    setError(null);
+    try {
+      const parsedItems = itemRows.map((row) => ({
+        name: row.name.trim() || "Item",
+        amountCents: parsePositiveCurrencyToCents(row.price),
+        participantIds: row.participantIds,
+      }));
+      const taxPct = Number.parseFloat(itemTaxPct) || 0;
+      const tipCents = itemTip.trim() ? parseCurrencyToCents(itemTip) : 0;
+      const result = computeItemizedShares({
+        items: parsedItems,
+        taxPercent: taxPct,
+        tipCents,
+        memberIds: members.map((m) => m.id),
+      });
+
+      const nextExact: Record<string, string> = {};
+      for (const s of result.shares) {
+        nextExact[s.memberId] = formatCentsPlain(s.owedCents);
+      }
+      setAmount(formatCentsPlain(result.totalCents));
+      setExactValues(nextExact);
+      setSplitType("EXACT");
+      setShowItemizedHelper(false);
+    } catch (err) {
+      setError((err as Error).message || "Check itemized prices & participants.");
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -460,31 +540,58 @@ export function ExpenseModal({
     }
 
     setSaving(true);
+    const payload = {
+      description,
+      category,
+      amount,
+      paidByMemberId,
+      splitType,
+      incurredAt: new Date(`${incurredAt}T12:00:00Z`).toISOString(),
+      originalCurrency:
+        showFxConverter && fxCurrency !== currency && fxOriginalAmount.trim()
+          ? fxCurrency
+          : null,
+      originalAmount:
+        showFxConverter && fxCurrency !== currency && fxOriginalAmount.trim()
+          ? fxOriginalAmount.trim()
+          : null,
+      fxRate:
+        showFxConverter && fxCurrency !== currency && fxRateInput.trim()
+          ? fxRateInput.trim()
+          : null,
+      receiptDataUrl,
+      participantIds: splitType === "EQUAL" ? participantIds : undefined,
+      exactShares:
+        splitType === "EXACT"
+          ? members.map((m) => ({
+              memberId: m.id,
+              amount: exactValues[m.id] || "0",
+            }))
+          : undefined,
+      percentShares:
+        splitType === "PERCENT"
+          ? members.map((m) => ({
+              memberId: m.id,
+              percent: Number.parseFloat(percentValues[m.id] || "0") || 0,
+            }))
+          : undefined,
+    };
+
     try {
-      const payload = {
-        description,
-        category,
-        amount,
-        paidByMemberId,
-        splitType,
-        incurredAt: new Date(`${incurredAt}T12:00:00Z`).toISOString(),
-        receiptDataUrl,
-        participantIds: splitType === "EQUAL" ? participantIds : undefined,
-        exactShares:
-          splitType === "EXACT"
-            ? members.map((m) => ({
-                memberId: m.id,
-                amount: exactValues[m.id] || "0",
-              }))
-            : undefined,
-        percentShares:
-          splitType === "PERCENT"
-            ? members.map((m) => ({
-                memberId: m.id,
-                percent: Number.parseFloat(percentValues[m.id] || "0") || 0,
-              }))
-            : undefined,
-      };
+      if (
+        !editingExpense &&
+        typeof navigator !== "undefined" &&
+        navigator.onLine === false
+      ) {
+        enqueueOfflineExpense({
+          groupId,
+          payload,
+          description: description.trim() || "Offline expense",
+          amount,
+        });
+        onQueuedOffline?.();
+        return;
+      }
 
       const url = editingExpense
         ? `/api/groups/${groupId}/expenses/${editingExpense.id}`
@@ -503,6 +610,16 @@ export function ExpenseModal({
 
       onSaved();
     } catch {
+      if (!editingExpense) {
+        enqueueOfflineExpense({
+          groupId,
+          payload,
+          description: description.trim() || "Offline expense",
+          amount,
+        });
+        onQueuedOffline?.();
+        return;
+      }
       setError("Network error saving expense.");
     } finally {
       setSaving(false);
@@ -641,6 +758,208 @@ export function ExpenseModal({
                   {cat.label}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Foreign Currency Conversion + Itemized Line-Item Splitter */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <Globe2 className="h-3.5 w-3.5 text-emerald-700" />
+                  Foreign Currency FX
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowFxConverter((prev) => !prev)}
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                >
+                  {showFxConverter ? "Hide" : "Convert"}
+                </button>
+              </div>
+              {showFxConverter && (
+                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                  <select
+                    value={fxCurrency}
+                    onChange={(e) => setFxCurrency(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs outline-none"
+                  >
+                    {Object.values(SUPPORTED_CURRENCIES).map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.code}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={fxOriginalAmount}
+                    onChange={(e) => setFxOriginalAmount(e.target.value)}
+                    placeholder="Orig amt"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs outline-none"
+                  />
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={fxRateInput}
+                    onChange={(e) => setFxRateInput(e.target.value)}
+                    placeholder={`Rate -> ${currency}`}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={applyFxConversion}
+                    className="col-span-3 rounded-lg bg-[#0B1411] py-1.5 text-[11px] font-semibold text-white hover:bg-[#13221D]"
+                  >
+                    Convert {fxCurrency} to {currency}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <ListPlus className="h-3.5 w-3.5 text-emerald-700" />
+                  Itemized Line-Item Split
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowItemizedHelper((prev) => !prev)}
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                >
+                  {showItemizedHelper ? "Hide" : "Split by item"}
+                </button>
+              </div>
+              {showItemizedHelper && (
+                <div className="mt-2.5 space-y-2">
+                  <div className="max-h-40 space-y-2 overflow-y-auto pr-1">
+                    {itemRows.map((row, idx) => (
+                      <div
+                        key={row.id}
+                        className="rounded-lg border border-slate-200 bg-white p-2 space-y-1.5"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={row.name}
+                            onChange={(e) =>
+                              setItemRows((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id ? { ...r, name: e.target.value } : r,
+                                ),
+                              )
+                            }
+                            placeholder={`Item ${idx + 1}`}
+                            className="flex-1 rounded border border-slate-200 px-2 py-1 text-xs outline-none"
+                          />
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={row.price}
+                            onChange={(e) =>
+                              setItemRows((prev) =>
+                                prev.map((r) =>
+                                  r.id === row.id ? { ...r, price: e.target.value } : r,
+                                ),
+                              )
+                            }
+                            placeholder="Price"
+                            className="w-20 rounded border border-slate-200 px-2 py-1 text-xs text-right tabular-nums outline-none"
+                          />
+                          {itemRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setItemRows((prev) => prev.filter((r) => r.id !== row.id))
+                              }
+                              className="p-1 text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {members.map((m) => {
+                            const active = row.participantIds.includes(m.id);
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() =>
+                                  setItemRows((prev) =>
+                                    prev.map((r) =>
+                                      r.id === row.id
+                                        ? {
+                                            ...r,
+                                            participantIds: active
+                                              ? r.participantIds.filter((id) => id !== m.id)
+                                              : [...r.participantIds, m.id],
+                                          }
+                                        : r,
+                                    ),
+                                  )
+                                }
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  active
+                                    ? "bg-[#0B1411] text-white"
+                                    : "bg-slate-100 text-slate-500"
+                                }`}
+                              >
+                                {m.displayName.split(" ")[0]}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setItemRows((prev) => [
+                          ...prev,
+                          {
+                            id: `item_${Date.now()}`,
+                            name: "",
+                            price: "",
+                            participantIds: members.map((m) => m.id),
+                          },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Add item
+                    </button>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={itemTaxPct}
+                      onChange={(e) => setItemTaxPct(e.target.value)}
+                      placeholder="Tax %"
+                      className="w-16 rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={itemTip}
+                      onChange={(e) => setItemTip(e.target.value)}
+                      placeholder="Tip"
+                      className="w-16 rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={applyItemizedSplit}
+                    className="w-full rounded-lg bg-emerald-600 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                  >
+                    Apply Line Items to Exact Split
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 

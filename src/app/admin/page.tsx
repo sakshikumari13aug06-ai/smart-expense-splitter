@@ -3,6 +3,7 @@ import { AdminLoginCard } from "@/components/AdminLoginCard";
 import { AdminPanelClient } from "@/components/AdminPanelClient";
 import { Navbar } from "@/components/Navbar";
 import {
+  buildAdminActivityTrend,
   listRecentLoginAuditsForAdmin,
   listUsersForAdmin,
 } from "@/lib/admin";
@@ -46,6 +47,7 @@ async function AdminContent() {
       listRecentDispatchesForAdmin(15),
       listRecentLoginAuditsForAdmin(25),
     ]);
+  const initialTrend = buildAdminActivityTrend(overview.users, recentAudits);
 
   return (
     <>
@@ -58,6 +60,7 @@ async function AdminContent() {
           initialGateway={gatewayDiagnostics}
           initialDispatches={recentDispatches}
           initialAudits={recentAudits}
+          initialTrend={initialTrend}
         />
       </main>
     </>

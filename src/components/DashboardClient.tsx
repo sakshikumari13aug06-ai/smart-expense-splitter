@@ -45,6 +45,7 @@ export function DashboardClient({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [currency, setCurrency] = useState("INR");
+  const [budget, setBudget] = useState("");
   const [memberRows, setMemberRows] = useState<
     { displayName: string; email: string }[]
   >([{ displayName: "", email: "" }]);
@@ -98,6 +99,7 @@ export function DashboardClient({
           name,
           description: description.trim() || null,
           currency,
+          budget: budget.trim() || null,
           initialMembers: cleanedMembers,
         }),
       });
@@ -424,6 +426,19 @@ export function DashboardClient({
                         </option>
                       ))}
                     </select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-sm font-medium text-slate-700">
+                      Spending Budget Cap (optional, {currency})
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={budget}
+                      onChange={(e) => setBudget(e.target.value)}
+                      placeholder="e.g. 20000.00 (alerts members at 80% & 100%)"
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                    />
                   </div>
                 </div>
 

@@ -169,6 +169,7 @@ export const createGroupSchema = z.object({
   name: z.string().trim().min(2, "Group name must be at least 2 characters").max(80),
   description: z.string().trim().max(240).optional().nullable(),
   currency: z.enum(currencyCodes).default("INR"),
+  budget: z.string().trim().optional().nullable().or(z.literal("")),
   initialMembers: z
     .array(
       z.object({
@@ -190,6 +191,7 @@ export const updateGroupSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
   description: z.string().trim().max(240).optional().nullable(),
   currency: z.enum(currencyCodes).optional(),
+  budget: z.string().trim().optional().nullable().or(z.literal("")),
   regenerateInvite: z.boolean().optional(),
 });
 
@@ -216,6 +218,9 @@ export const expenseInputSchema = z.object({
   paidByMemberId: z.string().min(1, "Payer is required"),
   splitType: z.enum(["EQUAL", "EXACT", "PERCENT"]),
   incurredAt: z.string().optional(),
+  originalCurrency: z.enum(currencyCodes).optional().nullable(),
+  originalAmount: z.string().trim().optional().nullable(),
+  fxRate: z.string().trim().optional().nullable(),
   receiptDataUrl: optionalReceiptDataUrlSchema,
   participantIds: z.array(z.string().min(1)).optional(),
   exactShares: z
@@ -248,6 +253,40 @@ export const recurringRuleInputSchema = z.object({
 export const adminUserStatusSchema = z.object({
   isActive: z.boolean(),
 });
+
+export const bulkAdminActionSchema = z.object({
+  action: z.enum(["SUSPEND", "REACTIVATE", "DELETE"]),
+  userIds: z.array(z.string().trim().min(1)).min(1, "Select at least one user.").max(100),
+});
+
+export const activityCommentSchema = z.object({
+  body: z.string().trim().min(1, "Comment cannot be empty.").max(600),
+  expenseId: z.string().trim().optional().nullable(),
+});
+
+export const csvImportSchema = z.object({
+  csvText: z.string().trim().min(3, "CSV data is required.").max(150_000),
+  defaultPaidByMemberId: z.string().trim().min(1, "Default payer is required."),
+});
+
+export const profileUpdateSchema = z
+  .object({
+    name: z.string().trim().min(2, "Name must be at least 2 characters.").max(60).optional(),
+    upiId: optionalUpiFieldSchema,
+    notifyOnExpense: z.boolean().optional(),
+    notifyOnEmail: z.boolean().optional(),
+    currentPassword: z.string().optional(),
+    newPassword: z.string().min(6, "New password must be at least 6 characters.").max(128).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.newPassword && !data.currentPassword) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Enter your current password to set a new password.",
+        path: ["currentPassword"],
+      });
+    }
+  });
 
 export const settlementInputSchema = z.object({
   fromMemberId: z.string().min(1, "Payer is required"),

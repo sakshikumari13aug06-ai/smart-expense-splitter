@@ -147,6 +147,12 @@ function createAdminMockPrisma() {
         return { count: 1 };
       }),
     },
+    groupActivityComment: {
+      deleteMany: vi.fn(async () => {
+        ops.push("groupActivityComment.deleteMany");
+        return { count: 0 };
+      }),
+    },
     loginAuditEvent: {
       deleteMany: vi.fn(async () => {
         ops.push("loginAuditEvent.deleteMany");

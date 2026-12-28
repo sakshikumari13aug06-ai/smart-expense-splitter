@@ -7,9 +7,11 @@ import {
   AlertTriangle,
   ArrowLeft,
   BadgeCheck,
+  BarChart3,
   Bell,
   CheckCircle2,
   Clock,
+  Download,
   History,
   Loader2,
   Lock,
@@ -19,6 +21,7 @@ import {
   Phone,
   PlayCircle,
   RefreshCw,
+  Repeat,
   Search,
   Send,
   ShieldCheck,
@@ -130,6 +133,7 @@ export function AdminPanelClient({
   initialGateway,
   initialDispatches = [],
   initialAudits = [],
+  initialTrend = [],
 }: {
   initialOverview: AdminUsersOverview;
   currentAdminId: string;
@@ -137,10 +141,19 @@ export function AdminPanelClient({
   initialGateway: OtpGatewayDiagnosticsView;
   initialDispatches?: AdminDispatchHistoryItem[];
   initialAudits?: LoginAuditRecord[];
+  initialTrend?: {
+    dateKey: string;
+    label: string;
+    signups: number;
+    logins: number;
+  }[];
 }) {
   const [overview, setOverview] = useState<AdminUsersOverview>(initialOverview);
   const [audits, setAudits] = useState<LoginAuditRecord[]>(initialAudits);
   const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [runningCron, setRunningCron] = useState(false);
   const [gateway, setGateway] = useState<OtpGatewayDiagnosticsView>(initialGateway);
   const [gatewayBusy, setGatewayBusy] = useState<"verify" | "send_test" | null>(null);
   const [testEmail, setTestEmail] = useState("");
@@ -451,6 +464,91 @@ export function AdminPanelClient({
     }
   }
 
+  function toggleBulkUser(userId: string) {
+    setBulkSelectedIds((prev) =>
+      prev.includes(userId)
+        ? prev.filter((id) => id !== userId)
+        : [...prev, userId],
+    );
+  }
+
+  async function handleBulkAction(action: "SUSPEND" | "REACTIVATE" | "DELETE") {
+    if (bulkBusy || bulkSelectedIds.length === 0) return;
+    if (
+      action === "DELETE" &&
+      !window.confirm(
+        `Permanently remove ${bulkSelectedIds.length} selected account(s) and their owned groups?`,
+      )
+    ) {
+      return;
+    }
+    setBulkBusy(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/users/bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, userIds: bulkSelectedIds }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({
+          type: "error",
+          message: data.error ?? "Bulk user action failed.",
+        });
+        return;
+      }
+      const s = data.summary as { processedCount: number; skippedCount: number };
+      setBulkSelectedIds([]);
+      setFeedback({
+        type: "success",
+        message: `Bulk ${action.toLowerCase()} completed: ${s.processedCount} updated${
+          s.skippedCount > 0 ? `, ${s.skippedCount} skipped` : ""
+        }.`,
+      });
+      await fetchUsers();
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "Network error executing bulk user action.",
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleRunDueRecurring() {
+    if (runningCron) return;
+    setRunningCron(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/cron/recurring", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        setFeedback({
+          type: "error",
+          message: data.error ?? "Could not process recurring bills.",
+        });
+        return;
+      }
+      const s = data.summary as { processedCount: number; failedCount: number };
+      setFeedback({
+        type: "success",
+        message: `Processed ${s.processedCount} due recurring expense rule(s)${
+          s.failedCount > 0 ? ` (${s.failedCount} failed)` : ""
+        }.`,
+      });
+      await fetchUsers();
+    } catch {
+      setFeedback({
+        type: "error",
+        message: "Network error triggering recurring bill cron.",
+      });
+    } finally {
+      setRunningCron(false);
+    }
+  }
+
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Header */}
@@ -475,6 +573,26 @@ export function AdminPanelClient({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <a
+            href="/api/admin/export?format=users"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
+          >
+            <Download className="h-3.5 w-3.5 text-emerald-700" />
+            Export Users CSV
+          </a>
+          <button
+            type="button"
+            onClick={handleRunDueRecurring}
+            disabled={runningCron}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-60"
+          >
+            {runningCron ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Repeat className="h-3.5 w-3.5 text-emerald-700" />
+            )}
+            Run Due Bills
+          </button>
           <button
             type="button"
             onClick={fetchUsers}
@@ -909,6 +1027,65 @@ export function AdminPanelClient({
         )}
       </AnimatePresence>
 
+      {/* 7-Day Activity Analytics Chart */}
+      {initialTrend.length > 0 && (
+        <div className="mt-6 rounded-2xl border border-slate-900/10 bg-white p-5 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="h-4 w-4 text-emerald-700" />
+              <h2 className="text-sm font-bold text-[#0B1411]">
+                7-Day Platform Activity Trend
+              </h2>
+            </div>
+            <div className="flex items-center gap-4 text-[11px] font-semibold text-slate-600">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-[#0B1411]" />
+                Sign-Ins
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-emerald-600" />
+                New Signups
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-7 gap-2 items-end h-28 pt-2">
+            {(() => {
+              const peak = Math.max(
+                1,
+                ...initialTrend.map((d) => Math.max(d.logins, d.signups)),
+              );
+              return initialTrend.map((d) => (
+                <div
+                  key={d.dateKey}
+                  className="flex flex-col items-center gap-1.5 h-full justify-end"
+                >
+                  <div className="flex items-end gap-1 h-16 w-full justify-center">
+                    <div
+                      title={`${d.label}: ${d.logins} logins`}
+                      style={{
+                        height: `${Math.max(8, Math.round((d.logins / peak) * 100))}%`,
+                      }}
+                      className="w-2.5 rounded-t bg-[#0B1411] transition-all"
+                    />
+                    <div
+                      title={`${d.label}: ${d.signups} signups`}
+                      style={{
+                        height: `${Math.max(8, Math.round((d.signups / peak) * 100))}%`,
+                      }}
+                      className="w-2.5 rounded-t bg-emerald-600 transition-all"
+                    />
+                  </div>
+                  <span className="text-[10px] font-medium text-slate-500">
+                    {d.label}
+                  </span>
+                </div>
+              ));
+            })()}
+          </div>
+        </div>
+      )}
+
       {/* Search & Filters */}
       <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-slate-900/10 bg-white p-4 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1">
@@ -951,6 +1128,48 @@ export function AdminPanelClient({
         </div>
       </div>
 
+      {/* Bulk Action Bar */}
+      {bulkSelectedIds.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#0B1411]/15 bg-[#0B1411] px-4 py-3 text-xs text-white shadow-sm">
+          <span className="font-semibold">
+            {bulkSelectedIds.length} user{bulkSelectedIds.length === 1 ? "" : "s"} selected
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => handleBulkAction("SUSPEND")}
+              className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+            >
+              Suspend Selected
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => handleBulkAction("REACTIVATE")}
+              className="rounded-lg bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+            >
+              Reactivate Selected
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={() => handleBulkAction("DELETE")}
+              className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+            >
+              Remove Selected
+            </button>
+            <button
+              type="button"
+              onClick={() => setBulkSelectedIds([])}
+              className="rounded-lg border border-white/20 px-2.5 py-1.5 font-medium text-white/80 hover:bg-white/10"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Directory */}
       <div className="mt-4 overflow-hidden rounded-2xl border border-slate-900/10 bg-white shadow-2xs">
         {visibleUsers.length === 0 ? (
@@ -970,6 +1189,7 @@ export function AdminPanelClient({
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="w-10 px-4 py-3.5" aria-label="Select" />
                     <th className="px-5 py-3.5">User</th>
                     <th className="px-5 py-3.5">Contact</th>
                     <th className="px-5 py-3.5">Status</th>
@@ -987,6 +1207,17 @@ export function AdminPanelClient({
                         key={user.id}
                         className="transition hover:bg-slate-50/80"
                       >
+                        <td className="px-4 py-4">
+                          {!isProtected && (
+                            <input
+                              type="checkbox"
+                              checked={bulkSelectedIds.includes(user.id)}
+                              onChange={() => toggleBulkUser(user.id)}
+                              aria-label={`Select ${user.email}`}
+                              className="h-4 w-4 rounded border-slate-300 text-emerald-600"
+                            />
+                          )}
+                        </td>
                         <td className="px-5 py-4">
                           <div className="flex items-center gap-3">
                             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0B1411] text-xs font-bold text-emerald-400">
@@ -1181,9 +1412,18 @@ export function AdminPanelClient({
               Sign-In Audit Log
             </h2>
           </div>
-          <span className="text-xs text-slate-500 tabular-nums">
-            Latest {audits.length} authentication event{audits.length === 1 ? "" : "s"}
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-slate-500 tabular-nums">
+              Latest {audits.length} authentication event{audits.length === 1 ? "" : "s"}
+            </span>
+            <a
+              href="/api/admin/export?format=audits"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <Download className="h-3 w-3" />
+              Export Audit CSV
+            </a>
+          </div>
         </div>
 
         {audits.length === 0 ? (

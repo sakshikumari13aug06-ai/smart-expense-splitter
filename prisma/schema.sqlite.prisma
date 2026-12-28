@@ -17,6 +17,8 @@ model User {
   mobileVerifiedAt    DateTime?
   isActive            Boolean              @default(true)
   upiId               String?
+  notifyOnExpense     Boolean              @default(true)
+  notifyOnEmail       Boolean              @default(true)
   lastLoginAt         DateTime?
   memberships         GroupMember[]
   createdGroups       Group[]              @relation("GroupCreator")
@@ -27,24 +29,27 @@ model User {
   otpChallenges       OtpChallenge[]
   notifications       UserNotification[]
   loginAuditEvents    LoginAuditEvent[]
+  groupComments       GroupActivityComment[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 }
 
 model Group {
-  id          String        @id @default(cuid())
-  name        String
-  description String?
-  currency    String        @default("INR")
-  inviteToken String        @unique
-  createdById String
-  createdBy   User          @relation("GroupCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  id             String                 @id @default(cuid())
+  name           String
+  description    String?
+  currency       String                 @default("INR")
+  budgetCents    Int?
+  inviteToken    String                 @unique
+  createdById    String
+  createdBy      User                   @relation("GroupCreator", fields: [createdById], references: [id], onDelete: Cascade)
   members        GroupMember[]
   expenses       Expense[]
   settlements    Settlement[]
   recurringRules RecurringExpenseRule[]
+  comments       GroupActivityComment[]
   createdAt      DateTime               @default(now())
-  updatedAt   DateTime      @updatedAt
+  updatedAt      DateTime               @updatedAt
 
   @@index([createdById])
 }
@@ -76,16 +81,20 @@ model Expense {
   createdByUserId String
   description     String
   category        String         @default("OTHER") // FOOD | GROCERIES | LODGING | TRANSPORT | UTILITIES | ENTERTAINMENT | OTHER
-  amountCents     Int
-  splitType       String         @default("EQUAL") // EQUAL | EXACT | PERCENT
-  receiptDataUrl  String?
-  incurredAt      DateTime       @default(now())
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  group           Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  paidBy          GroupMember    @relation("ExpensePayer", fields: [paidByMemberId], references: [id], onDelete: Restrict)
-  createdBy       User           @relation("ExpenseCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  shares          ExpenseShare[]
+  amountCents         Int
+  splitType           String                 @default("EQUAL") // EQUAL | EXACT | PERCENT
+  originalCurrency    String?
+  originalAmountCents Int?
+  fxRateScale         Int?                   // Rate scaled by 10000 (e.g. 85.5000 => 855000)
+  receiptDataUrl      String?
+  incurredAt          DateTime               @default(now())
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+  group               Group                  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  paidBy              GroupMember            @relation("ExpensePayer", fields: [paidByMemberId], references: [id], onDelete: Restrict)
+  createdBy           User                   @relation("ExpenseCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  shares              ExpenseShare[]
+  comments            GroupActivityComment[]
 
   @@index([groupId, incurredAt])
 }
@@ -218,4 +227,21 @@ model RecurringExpenseRule {
   group           Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   @@index([groupId, nextDueAt])
+}
+
+model GroupActivityComment {
+  id         String   @id @default(cuid())
+  groupId    String
+  expenseId  String?
+  userId     String
+  authorName String
+  kind       String   @default("COMMENT") // COMMENT | ACTIVITY
+  body       String
+  createdAt  DateTime @default(now())
+  group      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  expense    Expense? @relation(fields: [expenseId], references: [id], onDelete: SetNull)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, createdAt])
+  @@index([expenseId])
 }

@@ -14,6 +14,7 @@ import {
 } from "./accounting";
 import { withPostgresAuthSchemaSync } from "./db-compat";
 import type { GroupExportData } from "./export";
+import { parseExpenseImportCsv } from "./import-csv";
 import { dispatchAdminNotifications, notifyUsersInApp } from "./notifications";
 import { getOtpChannelAvailability } from "./otp-delivery";
 
@@ -132,6 +133,7 @@ export interface GroupWorkspaceData {
     name: string;
     description: string | null;
     currency: string;
+    budgetCents: number | null;
     inviteToken: string;
     createdAt: string;
   };
@@ -158,6 +160,9 @@ export interface GroupWorkspaceData {
     paidByMemberId: string;
     paidByName: string;
     createdByUserId: string;
+    originalCurrency: string | null;
+    originalAmountCents: number | null;
+    fxRateScale: number | null;
     receiptDataUrl: string | null;
     incurredAt: string;
     canEdit: boolean;
@@ -189,6 +194,15 @@ export interface GroupWorkspaceData {
     frequency: "WEEKLY" | "MONTHLY";
     nextDueAt: string;
     canDelete: boolean;
+  }[];
+  comments: {
+    id: string;
+    expenseId: string | null;
+    userId: string;
+    authorName: string;
+    kind: "COMMENT" | "ACTIVITY";
+    body: string;
+    createdAt: string;
   }[];
   analysis: LedgerAnalysis;
 }
@@ -228,6 +242,10 @@ export async function getGroupWorkspaceData(
           where: { isActive: true },
           orderBy: { nextDueAt: "asc" },
         },
+        comments: {
+          orderBy: { createdAt: "desc" },
+          take: 40,
+        },
       },
     });
 
@@ -252,6 +270,7 @@ export async function getGroupWorkspaceData(
         name: group.name,
         description: group.description,
         currency: group.currency,
+        budgetCents: group.budgetCents ?? null,
         inviteToken: group.inviteToken,
         createdAt: group.createdAt.toISOString(),
       },
@@ -278,6 +297,9 @@ export async function getGroupWorkspaceData(
         paidByMemberId: e.paidByMemberId,
         paidByName: e.paidBy.displayName,
         createdByUserId: e.createdByUserId,
+        originalCurrency: e.originalCurrency ?? null,
+        originalAmountCents: e.originalAmountCents ?? null,
+        fxRateScale: e.fxRateScale ?? null,
         receiptDataUrl: e.receiptDataUrl ?? null,
         incurredAt: e.incurredAt.toISOString(),
         canEdit:
@@ -317,9 +339,28 @@ export async function getGroupWorkspaceData(
         nextDueAt: r.nextDueAt.toISOString(),
         canDelete: isOwner || r.createdByUserId === userId,
       })),
+      comments: group.comments.map((c) => ({
+        id: c.id,
+        expenseId: c.expenseId ?? null,
+        userId: c.userId,
+        authorName: c.authorName,
+        kind: c.kind === "ACTIVITY" ? "ACTIVITY" : "COMMENT",
+        body: c.body,
+        createdAt: c.createdAt.toISOString(),
+      })),
       analysis,
     };
   });
+}
+
+function parseOptionalBudgetCents(raw: string | null | undefined): number | null {
+  const cleaned = (raw ?? "").trim();
+  if (!cleaned) return null;
+  try {
+    return parsePositiveCurrencyToCents(cleaned);
+  } catch (err) {
+    throw new DomainError((err as Error).message, 400);
+  }
 }
 
 export async function createGroupForUser(
@@ -328,15 +369,18 @@ export async function createGroupForUser(
     name: string;
     description?: string | null;
     currency: string;
+    budget?: string | null;
     initialMembers?: { displayName: string; email?: string }[];
   },
 ) {
+  const budgetCents = parseOptionalBudgetCents(input.budget);
   return prisma.$transaction(async (tx) => {
     const group = await tx.group.create({
       data: {
         name: input.name,
         description: input.description ?? null,
         currency: input.currency,
+        budgetCents,
         inviteToken: generateInviteToken(),
         createdById: user.id,
       },
@@ -388,6 +432,7 @@ export async function updateGroupSettings(
     name?: string;
     description?: string | null;
     currency?: string;
+    budget?: string | null;
     regenerateInvite?: boolean;
   },
 ) {
@@ -395,6 +440,9 @@ export async function updateGroupSettings(
   if (membership.role !== "OWNER") {
     throw new DomainError("Only group owners can update group settings.", 403);
   }
+
+  const budgetCents =
+    input.budget !== undefined ? parseOptionalBudgetCents(input.budget) : undefined;
 
   return prisma.group.update({
     where: { id: groupId },
@@ -404,6 +452,7 @@ export async function updateGroupSettings(
         ? { description: input.description }
         : {}),
       ...(input.currency !== undefined ? { currency: input.currency } : {}),
+      ...(budgetCents !== undefined ? { budgetCents } : {}),
       ...(input.regenerateInvite ? { inviteToken: generateInviteToken() } : {}),
     },
   });
@@ -652,10 +701,33 @@ interface ParsedExpenseInput {
   paidByMemberId: string;
   splitType: "EQUAL" | "EXACT" | "PERCENT";
   incurredAt?: string;
+  originalCurrency?: string | null;
+  originalAmount?: string | null;
+  fxRate?: string | null;
   receiptDataUrl?: string | null;
   participantIds?: string[];
   exactShares?: { memberId: string; amount: string }[];
   percentShares?: { memberId: string; percent: number }[];
+}
+
+function parseFxMetadata(input: ParsedExpenseInput, groupCurrency: string): {
+  originalCurrency: string | null;
+  originalAmountCents: number | null;
+  fxRateScale: number | null;
+} {
+  if (!input.originalCurrency || input.originalCurrency === groupCurrency || !input.originalAmount) {
+    return { originalCurrency: null, originalAmountCents: null, fxRateScale: null };
+  }
+  const origCents = parsePositiveCurrencyToCents(input.originalAmount);
+  const rateNum = Number.parseFloat((input.fxRate ?? "").trim());
+  if (!Number.isFinite(rateNum) || rateNum <= 0) {
+    throw new DomainError("Enter a valid positive FX conversion rate.", 400);
+  }
+  return {
+    originalCurrency: input.originalCurrency,
+    originalAmountCents: origCents,
+    fxRateScale: Math.round(rateNum * 10000),
+  };
 }
 
 function buildValidatedShares(
@@ -746,11 +818,14 @@ export async function createExpenseInGroup(
   });
   const validMemberIds = new Set(members.map((m) => m.id));
   const { amountCents, shares } = buildValidatedShares(validMemberIds, input);
+  const fxMeta = parseFxMetadata(input, actor.group.currency);
 
   const incurredDate = input.incurredAt ? new Date(input.incurredAt) : new Date();
   if (Number.isNaN(incurredDate.getTime())) {
     throw new DomainError("Invalid expense date.", 400);
   }
+
+  const payer = members.find((m) => m.id === input.paidByMemberId);
 
   const created = await prisma.$transaction(async (tx) => {
     const expense = await tx.expense.create({
@@ -762,6 +837,9 @@ export async function createExpenseInGroup(
         category: input.category,
         amountCents,
         splitType: input.splitType,
+        originalCurrency: fxMeta.originalCurrency,
+        originalAmountCents: fxMeta.originalAmountCents,
+        fxRateScale: fxMeta.fxRateScale,
         receiptDataUrl: input.receiptDataUrl ?? null,
         incurredAt: incurredDate,
         shares: {
@@ -775,6 +853,17 @@ export async function createExpenseInGroup(
       include: { shares: true },
     });
 
+    await tx.groupActivityComment.create({
+      data: {
+        groupId,
+        expenseId: expense.id,
+        userId,
+        authorName: actor.displayName,
+        kind: "ACTIVITY",
+        body: `Added expense "${input.description}" (${formatCents(amountCents, actor.group.currency)}), paid by ${payer?.displayName ?? actor.displayName}.`,
+      },
+    });
+
     await tx.group.update({
       where: { id: groupId },
       data: { updatedAt: new Date() },
@@ -783,7 +872,6 @@ export async function createExpenseInGroup(
     return expense;
   });
 
-  const payer = members.find((m) => m.id === input.paidByMemberId);
   const memberById = new Map(members.map((m) => [m.id, m]));
   const notifyEntries = shares
     .filter((s) => s.owedCents > 0)
@@ -798,6 +886,34 @@ export async function createExpenseInGroup(
       message: `${payer?.displayName ?? actor.displayName} paid ${formatCents(amountCents, actor.group.currency)}. Your share is ${formatCents(share.owedCents, actor.group.currency)}.`,
       category: "SETTLEMENT" as const,
     }));
+
+  if (actor.group.budgetCents && actor.group.budgetCents > 0) {
+    const agg = await prisma.expense.aggregate({
+      where: { groupId },
+      _sum: { amountCents: true },
+    });
+    const newTotal = agg._sum.amountCents ?? 0;
+    const prevTotal = newTotal - amountCents;
+    const ratioNew = newTotal / actor.group.budgetCents;
+    const ratioPrev = prevTotal / actor.group.budgetCents;
+    const crossedHundred = ratioNew >= 1 && ratioPrev < 1;
+    const crossedEighty = ratioNew >= 0.8 && ratioPrev < 0.8;
+    if (crossedHundred || crossedEighty) {
+      const linkedUsers = members
+        .map((m) => m.userId)
+        .filter((uid): uid is string => Boolean(uid));
+      for (const uid of linkedUsers) {
+        notifyEntries.push({
+          userId: uid,
+          title: crossedHundred
+            ? `Budget exceeded in ${actor.group.name}`
+            : `80% budget reached in ${actor.group.name}`,
+          message: `Group spending reached ${formatCents(newTotal, actor.group.currency)} of your ${formatCents(actor.group.budgetCents, actor.group.currency)} budget.`,
+          category: "SETTLEMENT",
+        });
+      }
+    }
+  }
 
   if (notifyEntries.length > 0) {
     await notifyUsersInApp(notifyEntries);
@@ -842,6 +958,8 @@ export async function updateExpenseInGroup(
     throw new DomainError("Invalid expense date.", 400);
   }
 
+  const fxMeta = parseFxMetadata(input, actor.group.currency);
+
   return prisma.$transaction(async (tx) => {
     await tx.expenseShare.deleteMany({ where: { expenseId } });
     const updated = await tx.expense.update({
@@ -852,6 +970,9 @@ export async function updateExpenseInGroup(
         category: input.category,
         amountCents,
         splitType: input.splitType,
+        originalCurrency: fxMeta.originalCurrency,
+        originalAmountCents: fxMeta.originalAmountCents,
+        fxRateScale: fxMeta.fxRateScale,
         ...(input.receiptDataUrl !== undefined
           ? { receiptDataUrl: input.receiptDataUrl }
           : {}),
@@ -865,6 +986,17 @@ export async function updateExpenseInGroup(
         },
       },
       include: { shares: true },
+    });
+
+    await tx.groupActivityComment.create({
+      data: {
+        groupId,
+        expenseId: updated.id,
+        userId,
+        authorName: actor.displayName,
+        kind: "ACTIVITY",
+        body: `Updated expense "${input.description}" (${formatCents(amountCents, actor.group.currency)}).`,
+      },
     });
 
     await tx.group.update({
@@ -898,6 +1030,15 @@ export async function deleteExpenseFromGroup(
   }
 
   await prisma.$transaction([
+    prisma.groupActivityComment.create({
+      data: {
+        groupId,
+        userId,
+        authorName: actor.displayName,
+        kind: "ACTIVITY",
+        body: `Deleted expense "${existing.description}" (${formatCents(existing.amountCents, actor.group.currency)}).`,
+      },
+    }),
     prisma.expense.delete({ where: { id: expenseId } }),
     prisma.group.update({ where: { id: groupId }, data: { updatedAt: new Date() } }),
   ]);
@@ -1119,4 +1260,109 @@ export async function buildGroupExportData(
       note: s.note,
     })),
   };
+}
+
+export async function postCommentInGroup(
+  groupId: string,
+  userId: string,
+  input: { body: string; expenseId?: string | null },
+) {
+  const actor = await requireGroupMembership(groupId, userId);
+  if (input.expenseId) {
+    const exp = await prisma.expense.findFirst({
+      where: { id: input.expenseId, groupId },
+      select: { id: true },
+    });
+    if (!exp) {
+      throw new DomainError("Referenced expense not found in this group.", 404);
+    }
+  }
+
+  return prisma.groupActivityComment.create({
+    data: {
+      groupId,
+      expenseId: input.expenseId ?? null,
+      userId,
+      authorName: actor.displayName,
+      kind: "COMMENT",
+      body: input.body.trim(),
+    },
+  });
+}
+
+export async function importCsvExpensesIntoGroup(
+  groupId: string,
+  userId: string,
+  input: { csvText: string; defaultPaidByMemberId: string },
+): Promise<{ importedCount: number }> {
+  const actor = await requireGroupMembership(groupId, userId);
+  const members = await prisma.groupMember.findMany({
+    where: { groupId },
+    select: { id: true, displayName: true },
+  });
+  const validIds = new Set(members.map((m) => m.id));
+  if (!validIds.has(input.defaultPaidByMemberId)) {
+    throw new DomainError("Default payer is not a member of this group.", 400);
+  }
+
+  let parsedRows;
+  try {
+    parsedRows = parseExpenseImportCsv(input.csvText);
+  } catch (err) {
+    throw new DomainError((err as Error).message, 400);
+  }
+
+  const allMemberIds = members.map((m) => m.id);
+  const memberByName = new Map(
+    members.map((m) => [m.displayName.trim().toLowerCase(), m.id]),
+  );
+
+  await prisma.$transaction(async (tx) => {
+    for (const row of parsedRows) {
+      const matchedPayerId =
+        row.paidByName
+          ? memberByName.get(row.paidByName.trim().toLowerCase()) ??
+            input.defaultPaidByMemberId
+          : input.defaultPaidByMemberId;
+
+      const amountCents = parsePositiveCurrencyToCents(row.amount);
+      const shares = computeEqualShares(amountCents, allMemberIds);
+      await tx.expense.create({
+        data: {
+          groupId,
+          paidByMemberId: matchedPayerId,
+          createdByUserId: userId,
+          description: row.description,
+          category: row.category,
+          amountCents,
+          splitType: "EQUAL",
+          incurredAt: new Date(row.incurredAt),
+          shares: {
+            create: shares.map((s) => ({
+              memberId: s.memberId,
+              owedCents: s.owedCents,
+              basisPoints: null,
+            })),
+          },
+        },
+      });
+    }
+
+    await tx.groupActivityComment.create({
+      data: {
+        groupId,
+        userId,
+        authorName: actor.displayName,
+        kind: "ACTIVITY",
+        body: `Bulk imported ${parsedRows.length} expense${parsedRows.length === 1 ? "" : "s"} from CSV.`,
+      },
+    });
+
+    await tx.group.update({
+      where: { id: groupId },
+      data: { updatedAt: new Date() },
+    });
+  });
+
+  return { importedCount: parsedRows.length };
 }

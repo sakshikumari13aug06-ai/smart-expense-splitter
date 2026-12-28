@@ -2,15 +2,17 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   BellRing,
   Calculator,
   Check,
   CheckCircle2,
+  CloudOff,
   Copy,
   Download,
   ExternalLink,
@@ -19,6 +21,7 @@ import {
   HandCoins,
   Image as ImageIcon,
   Loader2,
+  MessageSquare,
   Pencil,
   Play,
   Plus,
@@ -26,10 +29,12 @@ import {
   RefreshCw,
   Repeat,
   Search,
+  Send,
   Settings,
   Share2,
   Sparkles,
   Trash2,
+  Upload,
   UserPlus,
   Users,
   Wallet,
@@ -38,12 +43,18 @@ import {
 import {
   EXPENSE_CATEGORIES,
   formatCents,
+  formatCentsPlain,
   SUPPORTED_CURRENCIES,
   type ExpenseCategory,
   type SplitType,
 } from "@/lib/accounting";
 import { copyTextCrossPlatform } from "@/lib/clipboard";
 import type { GroupWorkspaceData } from "@/lib/groups";
+import {
+  getOfflineExpensesForGroup,
+  removeOfflineExpense,
+  type QueuedOfflineExpense,
+} from "@/lib/offline-queue";
 import { buildUpiPaymentUri } from "@/lib/upi";
 import { ExpenseModal } from "./ExpenseModal";
 import { GroupAnalyticsCharts } from "./GroupAnalyticsCharts";
@@ -51,7 +62,7 @@ import { GroupCalculatorModal } from "./GroupCalculatorModal";
 import { QrCanvas } from "./QrCanvas";
 import { SettlementModal } from "./SettlementModal";
 
-type ActiveTab = "expenses" | "balances" | "settlements" | "settings";
+type ActiveTab = "expenses" | "balances" | "settlements" | "activity" | "settings";
 
 export function GroupWorkspaceClient({
   workspace,
@@ -66,6 +77,7 @@ export function GroupWorkspaceClient({
     expenses,
     settlements,
     recurringRules,
+    comments,
     analysis,
   } = workspace;
 
@@ -143,7 +155,84 @@ export function GroupWorkspaceClient({
   const [settingsName, setSettingsName] = useState(group.name);
   const [settingsDesc, setSettingsDesc] = useState(group.description ?? "");
   const [settingsCurrency, setSettingsCurrency] = useState(group.currency);
+  const [settingsBudget, setSettingsBudget] = useState(
+    group.budgetCents != null ? formatCentsPlain(group.budgetCents) : "",
+  );
   const [savingSettings, setSavingSettings] = useState(false);
+
+  // CSV Import modal
+  const [showCsvModal, setShowCsvModal] = useState(false);
+  const [csvText, setCsvText] = useState("");
+  const [csvPayerId, setCsvPayerId] = useState(currentMember.id);
+  const [importingCsv, setImportingCsv] = useState(false);
+  const [csvError, setCsvError] = useState<string | null>(null);
+
+  // Activity comments
+  const [commentBody, setCommentBody] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
+
+  // Offline PWA Queue
+  const [queuedExpenses, setQueuedExpenses] = useState<QueuedOfflineExpense[]>(
+    [],
+  );
+  const [isOnline, setIsOnline] = useState(true);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+
+  const reloadOfflineQueue = useCallback(() => {
+    setQueuedExpenses(getOfflineExpensesForGroup(group.id));
+  }, [group.id]);
+
+  const syncQueuedExpenses = useCallback(async () => {
+    const pending = getOfflineExpensesForGroup(group.id);
+    if (pending.length === 0) return;
+    setSyncingQueue(true);
+    let syncedAny = false;
+    try {
+      for (const item of pending) {
+        const res = await fetch(`/api/groups/${group.id}/expenses`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item.payload),
+        });
+        if (res.ok) {
+          removeOfflineExpense(item.localId);
+          syncedAny = true;
+        }
+      }
+      reloadOfflineQueue();
+      if (syncedAny) {
+        router.refresh();
+      }
+    } catch {
+      // Remain queued until network recovers
+    } finally {
+      setSyncingQueue(false);
+    }
+  }, [group.id, reloadOfflineQueue, router]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      reloadOfflineQueue();
+      setIsOnline(typeof navigator === "undefined" ? true : navigator.onLine);
+    });
+    function onOnline() {
+      setIsOnline(true);
+      void syncQueuedExpenses();
+    }
+    function onOffline() {
+      setIsOnline(false);
+    }
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      active = false;
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [reloadOfflineQueue, syncQueuedExpenses]);
 
   const myBalance = useMemo(
     () =>
@@ -472,6 +561,64 @@ export function GroupWorkspaceClient({
     }
   }
 
+  async function handleImportCsv(e: React.FormEvent) {
+    e.preventDefault();
+    setCsvError(null);
+    if (!csvText.trim()) {
+      setCsvError("Paste CSV rows or select a .csv file first.");
+      return;
+    }
+    setImportingCsv(true);
+    try {
+      const res = await fetch(`/api/groups/${group.id}/import`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          csvText,
+          defaultPaidByMemberId: csvPayerId,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setCsvError(json.error ?? "Failed to import CSV expenses.");
+        return;
+      }
+      setShowCsvModal(false);
+      setCsvText("");
+      refreshWorkspace();
+    } catch {
+      setCsvError("Network error while importing CSV.");
+    } finally {
+      setImportingCsv(false);
+    }
+  }
+
+  async function handlePostComment(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = commentBody.trim();
+    if (!cleaned) return;
+    setCommentError(null);
+    setPostingComment(true);
+    try {
+      const res = await fetch(`/api/groups/${group.id}/activity`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body: cleaned }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setCommentError(json.error ?? "Failed to post comment.");
+        return;
+      }
+      setCommentBody("");
+      refreshWorkspace();
+    } catch {
+      setCommentError("Network error posting comment.");
+    } finally {
+      setPostingComment(false);
+    }
+  }
+
   async function handleSaveSettings(
     e: React.FormEvent,
     regenerateInvite = false,
@@ -487,6 +634,7 @@ export function GroupWorkspaceClient({
           name: settingsName,
           description: settingsDesc.trim() || null,
           currency: settingsCurrency,
+          budget: settingsBudget.trim() || null,
           regenerateInvite,
         }),
       });
@@ -613,6 +761,18 @@ export function GroupWorkspaceClient({
             Export CSV
           </a>
 
+          <button
+            type="button"
+            onClick={() => {
+              setCsvError(null);
+              setShowCsvModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
+          >
+            <Upload className="h-4 w-4 text-emerald-600" />
+            Import CSV
+          </button>
+
           <a
             href={`/api/groups/${group.id}/export?format=pdf`}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
@@ -701,6 +861,30 @@ export function GroupWorkspaceClient({
         </button>
       </div>
 
+      {(!isOnline || queuedExpenses.length > 0) && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <div className="flex items-center gap-2">
+            <CloudOff className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              {!isOnline
+                ? "Offline mode active — new expenses save locally and auto-sync when connection returns."
+                : `${queuedExpenses.length} offline expense${queuedExpenses.length === 1 ? "" : "s"} pending server sync.`}
+            </span>
+          </div>
+          {queuedExpenses.length > 0 && isOnline && (
+            <button
+              type="button"
+              disabled={syncingQueue}
+              onClick={syncQueuedExpenses}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B1411] px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {syncingQueue && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Sync Now
+            </button>
+          )}
+        </div>
+      )}
+
       {actionError && (
         <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
           {actionError}
@@ -780,6 +964,65 @@ export function GroupWorkspaceClient({
           </p>
         </div>
       </div>
+
+      {/* Spending Budget Cap Progress */}
+      {group.budgetCents != null && group.budgetCents > 0 && (() => {
+        const pctRaw = (analysis.totalExpenseCents / group.budgetCents) * 100;
+        const pct = Math.min(100, Math.round(pctRaw));
+        const exceeded = analysis.totalExpenseCents > group.budgetCents;
+        const warning = !exceeded && pctRaw >= 80;
+        return (
+          <div
+            className={`mt-4 rounded-2xl border p-4 shadow-2xs ${
+              exceeded
+                ? "border-rose-200 bg-rose-50/70"
+                : warning
+                  ? "border-amber-200 bg-amber-50/70"
+                  : "border-slate-200 bg-white"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-bold text-slate-900">
+                {(exceeded || warning) && (
+                  <AlertTriangle
+                    className={`h-4 w-4 ${exceeded ? "text-rose-600" : "text-amber-600"}`}
+                  />
+                )}
+                <span>
+                  Group Budget:{" "}
+                  {formatCents(analysis.totalExpenseCents, group.currency)} /{" "}
+                  {formatCents(group.budgetCents, group.currency)}
+                </span>
+              </div>
+              <span
+                className={`rounded-full px-2.5 py-0.5 font-bold tabular-nums ${
+                  exceeded
+                    ? "bg-rose-100 text-rose-800"
+                    : warning
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-emerald-50 text-emerald-700"
+                }`}
+              >
+                {exceeded
+                  ? `Exceeded (${Math.round(pctRaw)}%)`
+                  : `${pct}% used`}
+              </span>
+            </div>
+            <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  exceeded
+                    ? "bg-rose-500"
+                    : warning
+                      ? "bg-amber-500"
+                      : "bg-emerald-500"
+                }`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Member Contributions & Balances Overview */}
       <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs sm:p-6">
@@ -1042,6 +1285,7 @@ export function GroupWorkspaceClient({
                 { id: "expenses", label: `Expenses (${expenses.length})` },
                 { id: "balances", label: `Members & Balances (${members.length})` },
                 { id: "settlements", label: `Settlements (${settlements.length})` },
+                { id: "activity", label: `Activity (${comments.length})` },
                 ...(currentMember.role === "OWNER"
                   ? [{ id: "settings" as const, label: "Settings" }]
                   : []),
@@ -1292,6 +1536,14 @@ export function GroupWorkspaceClient({
                                 ? "Manual Distribution"
                                 : "Percent Split"}
                           </span>
+                          {exp.originalCurrency && exp.originalAmountCents != null && (
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 tabular-nums">
+                              FX: {formatCents(exp.originalAmountCents, exp.originalCurrency)}
+                              {exp.fxRateScale != null
+                                ? ` @ ${(exp.fxRateScale / 10000).toFixed(2)}`
+                                : ""}
+                            </span>
+                          )}
                         </div>
 
                         <p className="mt-1.5 text-sm font-bold text-slate-900">
@@ -1789,7 +2041,81 @@ export function GroupWorkspaceClient({
           </div>
         )}
 
-        {/* TAB 4: OWNER SETTINGS */}
+        {/* TAB 4: ACTIVITY & COMMENTS */}
+        {activeTab === "activity" && (
+          <div className="p-4 sm:p-6">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <MessageSquare className="h-4 w-4 text-emerald-700" />
+              Group Activity &amp; Notes
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Automatic ledger events and member discussion threads for this group.
+            </p>
+
+            <form
+              onSubmit={handlePostComment}
+              className="mt-4 flex flex-col gap-2 sm:flex-row"
+            >
+              <input
+                type="text"
+                value={commentBody}
+                onChange={(e) => setCommentBody(e.target.value)}
+                placeholder="Write a note for your roommates or trip members..."
+                maxLength={500}
+                className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none focus:border-emerald-500"
+              />
+              <button
+                type="submit"
+                disabled={postingComment || !commentBody.trim()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
+              >
+                {postingComment ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                Post Note
+              </button>
+            </form>
+            {commentError && (
+              <p className="mt-2 text-xs font-medium text-rose-600">{commentError}</p>
+            )}
+
+            {comments.length === 0 ? (
+              <div className="mt-6 rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-500">
+                No activity logged yet. Add an expense or post a group note above.
+              </div>
+            ) : (
+              <div className="mt-5 space-y-2.5">
+                {comments.map((c) => (
+                  <div
+                    key={c.id}
+                    className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                      c.kind === "ACTIVITY"
+                        ? "border-slate-200/80 bg-slate-50/70"
+                        : "border-emerald-200/70 bg-emerald-50/40"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900">
+                        {c.authorName}
+                        <span className="ml-1.5 rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-500 border border-slate-200/70">
+                          {c.kind === "ACTIVITY" ? "Audit" : "Comment"}
+                        </span>
+                      </span>
+                      <span className="text-[11px] text-slate-400 tabular-nums">
+                        {c.createdAt.slice(0, 16).replace("T", " ")}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-slate-700">{c.body}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 5: OWNER SETTINGS */}
         {activeTab === "settings" && currentMember.role === "OWNER" && (
           <div className="p-4 sm:p-6">
             <form
@@ -1841,6 +2167,23 @@ export function GroupWorkspaceClient({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-700">
+                  Monthly / Trip Spending Budget Cap (optional, {settingsCurrency})
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={settingsBudget}
+                  onChange={(e) => setSettingsBudget(e.target.value)}
+                  placeholder="e.g. 25000.00 (leave blank for no cap)"
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm outline-none focus:border-emerald-500"
+                />
+                <p className="mt-1 text-xs text-slate-500">
+                  Automatically sends group warnings at 80% and 100% spend.
+                </p>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -1909,6 +2252,12 @@ export function GroupWorkspaceClient({
             setEditingExpense(null);
             setCalculatorPrefillAmount(null);
             refreshWorkspace();
+          }}
+          onQueuedOffline={() => {
+            setShowExpenseModal(false);
+            setEditingExpense(null);
+            setCalculatorPrefillAmount(null);
+            reloadOfflineQueue();
           }}
         />
       )}
@@ -2237,6 +2586,128 @@ export function GroupWorkspaceClient({
                   </button>
                 </div>
               </div>
+            </motion.div>
+          </motion.div>
+        )}
+
+        {showCsvModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowCsvModal(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/55 p-4 backdrop-blur-xs"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <Upload className="h-4 w-4 text-emerald-700" />
+                  <h2 className="text-base font-bold text-slate-900">
+                    Bulk Import Expenses (CSV)
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCsvModal(false)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleImportCsv} className="mt-4 space-y-4">
+                <p className="text-xs text-slate-600">
+                  Columns supported: <code className="font-mono">date,description,category,amount,paid_by</code> (equal split across all current members, up to 100 rows).
+                </p>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Upload .csv file
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const text = await file.text();
+                        setCsvText(text);
+                      }}
+                      className="mt-1 block text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-slate-100 file:px-2.5 file:py-1 file:font-semibold file:text-slate-700 hover:file:bg-slate-200"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCsvText(
+                        `date,description,category,amount,paid_by\n2026-06-01,Airport Cab,TRANSPORT,840.00,${currentMember.displayName}\n2026-06-02,Groceries & Breakfast,GROCERIES,1260.00,${currentMember.displayName}`,
+                      )
+                    }
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50"
+                  >
+                    Fill Sample CSV
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Default Payer (when paid_by column is blank/unmatched)
+                  </label>
+                  <select
+                    value={csvPayerId}
+                    onChange={(e) => setCsvPayerId(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs outline-none focus:border-emerald-500"
+                  >
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">
+                    CSV Content
+                  </label>
+                  <textarea
+                    rows={6}
+                    value={csvText}
+                    onChange={(e) => setCsvText(e.target.value)}
+                    placeholder="date,description,category,amount,paid_by&#10;2026-06-01,Hotel Dinner,FOOD,1500.00,Aarav"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                {csvError && (
+                  <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                    {csvError}
+                  </p>
+                )}
+
+                <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowCsvModal(false)}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={importingCsv}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {importingCsv && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Import Expenses
+                  </button>
+                </div>
+              </form>
             </motion.div>
           </motion.div>
         )}
