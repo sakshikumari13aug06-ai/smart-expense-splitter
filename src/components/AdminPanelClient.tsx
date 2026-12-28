@@ -64,23 +64,24 @@ function UserBadges({ user }: { user: AdminUserRecord }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {user.isAdmin && (
-        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-          <ShieldCheck className="h-3 w-3 text-emerald-600" />
+        <span className="inline-flex items-center gap-1 rounded-md border border-slate-900/15 bg-[#0B1411] px-2 py-0.5 text-[11px] font-semibold text-emerald-400">
+          <ShieldCheck className="h-3 w-3" />
           Admin
         </span>
       )}
       {user.isDemo && (
-        <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+        <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
           Demo
         </span>
       )}
       {isVerified ? (
-        <span className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
-          <BadgeCheck className="h-3 w-3 text-teal-600" />
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200/80 bg-emerald-50/70 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+          <BadgeCheck className="h-3 w-3 text-emerald-700" />
           Verified
         </span>
       ) : (
-        <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+        <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+          <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
           Standard
         </span>
       )}
@@ -102,6 +103,7 @@ export function AdminPanelClient({
   const [overview, setOverview] = useState<AdminUsersOverview>(initialOverview);
   const [gateway, setGateway] = useState<OtpGatewayDiagnosticsView>(initialGateway);
   const [gatewayBusy, setGatewayBusy] = useState<"verify" | "send_test" | null>(null);
+  const [testEmail, setTestEmail] = useState("");
   const [gatewayNotice, setGatewayNotice] = useState<{
     ok: boolean;
     message: string;
@@ -223,7 +225,12 @@ export function AdminPanelClient({
       const res = await fetch("/api/admin/otp-gateway", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({
+          action,
+          ...(action === "send_test" && testEmail.trim()
+            ? { testEmail: testEmail.trim().toLowerCase() }
+            : {}),
+        }),
       });
       const data = await res.json();
       if (data.diagnostics) {
@@ -266,19 +273,19 @@ export function AdminPanelClient({
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
-        className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+        className="flex flex-col gap-4 border-b border-slate-900/10 pb-6 sm:flex-row sm:items-end sm:justify-between"
       >
         <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+          <div className="inline-flex items-center gap-2 border-l-2 border-emerald-700 pl-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-600">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
             Admin Console · {currentAdminEmail}
           </div>
-          <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+          <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-[#0B1411] sm:text-3xl">
             User Management
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Inspect registered SettleFlow accounts, group activity, and remove
-            users safely.
+            Inspect registered SettleFlow accounts, verify OTP delivery, and
+            remove users safely.
           </p>
         </div>
 
@@ -287,7 +294,7 @@ export function AdminPanelClient({
             type="button"
             onClick={fetchUsers}
             disabled={refreshing}
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-60"
           >
             <RefreshCw
               className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
@@ -296,7 +303,7 @@ export function AdminPanelClient({
           </button>
           <Link
             href="/dashboard"
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0B1411] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#13221D]"
           >
             <ArrowLeft className="h-4 w-4" />
             Groups Dashboard
@@ -305,31 +312,35 @@ export function AdminPanelClient({
       </motion.div>
 
       {/* KPI Strip */}
-      <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
           {
             label: "Total Users",
             value: overview.stats.totalUsers,
             sub: `${overview.stats.adminUsers} admin account active`,
-            accent: "text-slate-900",
+            topBar: "border-t-[#0B1411]",
+            accent: "text-[#0B1411]",
           },
           {
             label: "OTP Verified",
             value: overview.stats.verifiedUsers,
             sub: "Verified via Gmail or SMS OTP",
-            accent: "text-emerald-700",
+            topBar: "border-t-emerald-700",
+            accent: "text-emerald-800",
           },
           {
             label: "Total Groups",
             value: overview.stats.totalGroups,
             sub: "Shared ledgers across platform",
-            accent: "text-teal-700",
+            topBar: "border-t-slate-400",
+            accent: "text-[#0B1411]",
           },
           {
             label: "Total Expenses",
             value: overview.stats.totalExpenses,
             sub: "Recorded split transactions",
-            accent: "text-indigo-700",
+            topBar: "border-t-slate-300",
+            accent: "text-[#0B1411]",
           },
         ].map((card, idx) => (
           <motion.div
@@ -337,9 +348,9 @@ export function AdminPanelClient({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25, delay: idx * 0.05 }}
-            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs"
+            className={`rounded-2xl border border-slate-900/10 border-t-2 ${card.topBar} bg-white p-5 shadow-2xs`}
           >
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500">
               {card.label}
             </p>
             <p className={`mt-2 text-2xl font-bold tabular-nums ${card.accent}`}>
@@ -351,20 +362,25 @@ export function AdminPanelClient({
       </div>
 
       {/* Gmail OTP Gateway Card */}
-      <div className="mt-6 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+      <div className="mt-6 rounded-2xl border border-slate-900/10 bg-white p-5 shadow-2xs">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-bold text-slate-900">
+              <h2 className="text-sm font-bold text-[#0B1411]">
                 Gmail &amp; Email OTP Gateway
               </h2>
               <span
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
                   gateway.emailConfigured
-                    ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
-                    : "border border-amber-200 bg-amber-50 text-amber-800"
+                    ? "border-emerald-200 bg-emerald-50/80 text-emerald-800"
+                    : "border-amber-200 bg-amber-50 text-amber-800"
                 }`}
               >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    gateway.emailConfigured ? "bg-emerald-600" : "bg-amber-600"
+                  }`}
+                />
                 {gateway.activeEmailProvider === "GMAIL_SMTP"
                   ? "Primary: Gmail SMTP"
                   : gateway.activeEmailProvider === "RESEND"
@@ -386,16 +402,24 @@ export function AdminPanelClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="email"
+              value={testEmail}
+              onChange={(e) => setTestEmail(e.target.value)}
+              placeholder={`Test recipient (${currentAdminEmail})`}
+              aria-label="Test OTP recipient email"
+              className="w-full rounded-xl border border-slate-300 bg-slate-50/70 px-3 py-2 text-xs text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white sm:w-56"
+            />
             <button
               type="button"
               disabled={gatewayBusy !== null}
               onClick={() => handleGatewayAction("verify")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 disabled:opacity-60"
             >
               {gatewayBusy === "verify" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
               )}
               Test Gmail Connection
             </button>
@@ -403,7 +427,7 @@ export function AdminPanelClient({
               type="button"
               disabled={gatewayBusy !== null || !gateway.emailConfigured}
               onClick={() => handleGatewayAction("send_test")}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-emerald-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B1411] px-3.5 py-2 text-xs font-semibold text-white shadow-2xs transition hover:bg-[#13221D] disabled:opacity-50"
             >
               {gatewayBusy === "send_test" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -463,7 +487,7 @@ export function AdminPanelClient({
       </AnimatePresence>
 
       {/* Search & Filters */}
-      <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
+      <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-slate-900/10 bg-white p-4 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-slate-400" />
           <input
@@ -472,7 +496,7 @@ export function AdminPanelClient({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search users by name, email, or mobile..."
             aria-label="Search registered users"
-            className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2 pl-10 pr-3.5 text-sm text-slate-900 outline-none transition focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+            className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2 pl-10 pr-3.5 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-600/20"
           />
         </div>
 
@@ -490,14 +514,14 @@ export function AdminPanelClient({
               onClick={() => setFilterMode(item.key)}
               className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
                 filterMode === item.key
-                  ? "bg-slate-900 text-white shadow-xs"
+                  ? "bg-[#0B1411] text-white shadow-xs"
                   : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
               }`}
             >
               {item.label}
             </button>
           ))}
-          <span className="ml-1 inline-flex items-center gap-1 rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700">
+          <span className="ml-1 inline-flex items-center gap-1 rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 tabular-nums">
             <Users className="h-3.5 w-3.5" />
             {visibleUsers.length}
           </span>
@@ -505,7 +529,7 @@ export function AdminPanelClient({
       </div>
 
       {/* Directory */}
-      <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
+      <div className="mt-4 overflow-hidden rounded-2xl border border-slate-900/10 bg-white shadow-2xs">
         {visibleUsers.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <Users className="mx-auto h-10 w-10 text-slate-300" />
@@ -542,7 +566,7 @@ export function AdminPanelClient({
                       >
                         <td className="px-5 py-4">
                           <div className="flex items-center gap-3">
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0B1411] text-xs font-bold text-emerald-400">
                               {getInitials(user.name)}
                             </div>
                             <div>

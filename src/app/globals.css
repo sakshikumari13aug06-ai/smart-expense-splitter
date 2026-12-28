@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --background: #f5f6f4;
+  --foreground: #0b1411;
 }
 
 @theme inline {
@@ -38,11 +38,22 @@ body {
 }
 
 .bg-fintech-mesh {
-  background-color: #f8fafc;
+  background-color: #f5f6f4;
   background-image:
-    radial-gradient(at 15% 0%, rgba(16, 185, 129, 0.12) 0px, transparent 50%),
-    radial-gradient(at 85% 5%, rgba(79, 70, 229, 0.1) 0px, transparent 48%),
-    radial-gradient(at 50% 100%, rgba(14, 165, 233, 0.06) 0px, transparent 50%);
+    radial-gradient(at 12% 0%, rgba(6, 95, 70, 0.065) 0px, transparent 48%),
+    radial-gradient(at 90% 8%, rgba(15, 23, 42, 0.04) 0px, transparent 44%),
+    linear-gradient(to right, rgba(15, 23, 42, 0.025) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.025) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+}
+
+.bg-dark-grid {
+  background-color: #0b1311;
+  background-image:
+    radial-gradient(at 88% 12%, rgba(16, 185, 129, 0.14) 0px, transparent 52%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
 }
 
 @keyframes subtle-pulse-flow {

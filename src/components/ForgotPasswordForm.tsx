@@ -253,10 +253,10 @@ export function ForgotPasswordForm() {
     >
       <div className="mb-7 text-center">
         <Link href="/" className="inline-flex items-center gap-2.5 group">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-md shadow-emerald-600/20 transition group-hover:scale-105">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0B1411] text-emerald-400 shadow-xs transition group-hover:scale-105">
             <Scale className="h-5 w-5" />
           </div>
-          <span className="text-xl font-bold tracking-tight text-slate-900">
+          <span className="text-xl font-bold tracking-tight text-[#0B1411]">
             SettleFlow
           </span>
         </Link>
@@ -280,7 +280,7 @@ export function ForgotPasswordForm() {
         </p>
       </div>
 
-      <div className="rounded-3xl border border-slate-200/90 bg-white/95 p-6 shadow-xl shadow-slate-200/50 backdrop-blur sm:p-8">
+      <div className="rounded-2xl border border-slate-900/10 bg-white p-6 shadow-[0_20px_50px_-24px_rgba(11,20,17,0.18)] sm:p-7">
         <AnimatePresence mode="wait">
           {error && (
             <motion.div
@@ -360,7 +360,7 @@ export function ForgotPasswordForm() {
             <button
               type="submit"
               disabled={submitting}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0B1411] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#13221D] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting ? (
                 <>
@@ -501,7 +501,7 @@ export function ForgotPasswordForm() {
             <button
               type="submit"
               disabled={submitting}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0B1411] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#13221D] disabled:opacity-50"
             >
               {submitting ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

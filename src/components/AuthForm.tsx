@@ -428,48 +428,23 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
       className="w-full max-w-md"
     >
-      <div className="mb-5 text-center lg:text-left">
+      <div className="mb-6 text-left">
         <motion.div
-          initial={{ opacity: 0, scale: 0.92 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-          className="inline-flex items-center gap-2 rounded-full border border-emerald-200/80 bg-white/90 px-3 py-1 text-[11px] font-bold text-emerald-800 shadow-2xs backdrop-blur"
+          initial={{ opacity: 0, x: -6 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+          className="inline-flex items-center gap-2 border-l-2 border-emerald-700 pl-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-600"
         >
-          <motion.span
-            animate={{ rotate: [0, 14, -10, 14, 0] }}
-            transition={{ duration: 2.2, repeat: Infinity, repeatDelay: 3 }}
-            className="inline-flex"
-          >
-            {mode === "login" ? (
-              <KeyRound className="h-3.5 w-3.5 text-emerald-600" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-            )}
-          </motion.span>
-          {mode === "login" ? "Welcome Back" : "Welcome to SettleFlow"}
+          {mode === "login" ? "Sign In" : "Create Account"}
         </motion.div>
 
         <motion.h1
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
-          className="mt-3 text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl"
+          className="mt-2.5 text-2xl font-bold tracking-tight text-[#0B1411] sm:text-3xl"
         >
-          {mode === "login" ? (
-            <>
-              Welcome back{" "}
-              <span className="bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 bg-clip-text text-transparent">
-                to SettleFlow
-              </span>
-            </>
-          ) : (
-            <>
-              Welcome!{" "}
-              <span className="bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 bg-clip-text text-transparent">
-                Create account
-              </span>
-            </>
-          )}
+          {mode === "login" ? "Welcome back" : "Welcome!"}
         </motion.h1>
         <motion.p
           initial={{ opacity: 0, y: 6 }}
@@ -479,43 +454,43 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         >
           {mode === "login"
             ? "Sign in with your email address or mobile number to open your workspace."
-            : "Start splitting trip, household, and group expenses in seconds."}
+            : "Create your SettleFlow account for groups, expenses, and ₹ settlements."}
         </motion.p>
       </div>
 
-      <div className="rounded-3xl border border-slate-200/90 bg-white/95 p-6 shadow-xl shadow-slate-200/50 backdrop-blur sm:p-8">
+      <div className="rounded-2xl border border-slate-900/10 bg-white p-6 shadow-[0_20px_50px_-24px_rgba(11,20,17,0.18)] sm:p-7">
         {/* Route-backed Sign In / Create Account Tabs with Spring Pill */}
-        <div className="relative grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+        <div className="relative grid grid-cols-2 rounded-lg border border-slate-200/80 bg-slate-100/80 p-1">
           <Link
             href={`/login${nextSuffix}`}
-            className={`relative z-10 rounded-lg py-2 text-center text-xs font-bold transition ${
+            className={`relative z-10 rounded-md py-2 text-center text-xs font-semibold transition ${
               mode === "login"
-                ? "text-slate-900"
-                : "text-slate-500 hover:text-slate-800"
+                ? "text-[#0B1411]"
+                : "text-slate-500 hover:text-slate-900"
             }`}
           >
             {mode === "login" && (
               <motion.span
                 layoutId="auth-mode-pill"
                 transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                className="absolute inset-0 -z-10 rounded-lg bg-white shadow-xs"
+                className="absolute inset-0 -z-10 rounded-md border border-slate-900/5 bg-white shadow-2xs"
               />
             )}
             Sign In
           </Link>
           <Link
             href={`/register${nextSuffix}`}
-            className={`relative z-10 rounded-lg py-2 text-center text-xs font-bold transition ${
+            className={`relative z-10 rounded-md py-2 text-center text-xs font-semibold transition ${
               mode === "register"
-                ? "text-slate-900"
-                : "text-slate-500 hover:text-slate-800"
+                ? "text-[#0B1411]"
+                : "text-slate-500 hover:text-slate-900"
             }`}
           >
             {mode === "register" && (
               <motion.span
                 layoutId="auth-mode-pill"
                 transition={{ type: "spring", stiffness: 420, damping: 32 }}
-                className="absolute inset-0 -z-10 rounded-lg bg-white shadow-xs"
+                className="absolute inset-0 -z-10 rounded-md border border-slate-900/5 bg-white shadow-2xs"
               />
             )}
             Create Account
@@ -778,7 +753,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               <button
                 type="submit"
                 disabled={isBusy}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0B1411] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#13221D] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {submitting || navigating ? (
                   <>
@@ -1030,7 +1005,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             <button
               type="submit"
               disabled={isBusy}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0B1411] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#13221D] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting || navigating ? (
                 <>
@@ -1064,7 +1039,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
           type="button"
           onClick={handleDemoLogin}
           disabled={isBusy}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-2.5 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50/70 px-4 py-2.5 text-sm font-semibold text-[#0B1411] transition hover:border-slate-400 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {demoLoading ? (
             <Loader2 className="h-4 w-4 animate-spin" />

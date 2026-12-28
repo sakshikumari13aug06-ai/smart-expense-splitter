@@ -38,20 +38,20 @@ export function AppShowcaseAnimation() {
         onMouseLeave={() => setPaused(false)}
         className="relative mx-auto w-full max-w-lg"
       >
-        {/* Ambient glow */}
-        <div className="pointer-events-none absolute -inset-4 rounded-[2.5rem] bg-gradient-to-tr from-emerald-400/20 via-teal-300/15 to-indigo-400/20 blur-2xl" />
+        {/* Subtle studio shadow frame */}
+        <div className="pointer-events-none absolute -inset-3 rounded-[2rem] bg-gradient-to-tr from-emerald-950/[0.06] via-transparent to-slate-900/[0.05] blur-xl" />
 
-        {/* Floating top-right status pill */}
+        {/* Floating status badge */}
         <motion.div
-          animate={{ y: [0, -6, 0] }}
-          transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
-          className="absolute -right-2 -top-4 z-20 hidden sm:flex items-center gap-2 rounded-2xl border border-emerald-200/80 bg-white/95 px-3.5 py-2 shadow-lg shadow-emerald-900/5 backdrop-blur"
+          animate={{ y: [0, -5, 0] }}
+          transition={{ duration: 4.5, repeat: Infinity, ease: "easeInOut" }}
+          className="absolute -right-2 -top-4 z-20 hidden sm:flex items-center gap-2.5 rounded-xl border border-slate-900/10 bg-white px-3.5 py-2 shadow-lg shadow-slate-900/10"
         >
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+          <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#0B1411] text-emerald-400">
             <CheckCircle2 className="h-3.5 w-3.5" />
           </span>
           <div className="leading-tight">
-            <p className="text-[11px] font-bold text-slate-900">Balanced</p>
+            <p className="text-[11px] font-bold text-[#0B1411]">Balanced</p>
             <p className="text-[10px] font-medium text-emerald-700 tabular-nums">
               +₹5,700 owed to you
             </p>
@@ -59,11 +59,11 @@ export function AppShowcaseAnimation() {
         </motion.div>
 
         {/* Main App Card */}
-        <div className="relative overflow-hidden rounded-3xl border border-slate-200/90 bg-white/95 p-5 shadow-2xl shadow-slate-300/40 backdrop-blur sm:p-6">
+        <div className="relative overflow-hidden rounded-2xl border border-slate-900/10 bg-white p-5 shadow-[0_24px_60px_-24px_rgba(11,20,17,0.22)] sm:p-6">
           {/* App Window Header */}
           <div className="flex items-center justify-between border-b border-slate-100 pb-4">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-sm font-bold text-white shadow-sm">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B1411] text-sm font-bold text-emerald-400 shadow-xs">
                 ₹
               </div>
               <div>

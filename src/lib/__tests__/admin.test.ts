@@ -4,11 +4,16 @@ import type { PrismaClient } from "@prisma/client";
 vi.mock("server-only", () => ({}));
 
 import { getConfiguredAdminEmails, isAdminEmail } from "../admin-config";
-import { deleteUserByAdmin, listUsersForAdmin } from "../admin";
+import {
+  deleteUserByAdmin,
+  ensureConfiguredAdminAccount,
+  listUsersForAdmin,
+} from "../admin";
 import { DomainError } from "../groups";
 
 const originalAdminEmail = process.env.ADMIN_EMAIL;
 const originalAdminEmails = process.env.ADMIN_EMAILS;
+const originalAdminPasswordHash = process.env.ADMIN_PASSWORD_HASH;
 
 afterEach(() => {
   if (originalAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
@@ -16,6 +21,12 @@ afterEach(() => {
 
   if (originalAdminEmails === undefined) delete process.env.ADMIN_EMAILS;
   else process.env.ADMIN_EMAILS = originalAdminEmails;
+
+  if (originalAdminPasswordHash === undefined) {
+    delete process.env.ADMIN_PASSWORD_HASH;
+  } else {
+    process.env.ADMIN_PASSWORD_HASH = originalAdminPasswordHash;
+  }
 });
 
 describe("admin email configuration", () => {
@@ -284,5 +295,49 @@ describe("admin user directory and removal", () => {
     expect(mockDb.__tx.user.delete).toHaveBeenCalledWith({
       where: { id: "u_member" },
     });
+  });
+
+  it("bootstraps configured admin account only when email, valid bcrypt hash, and DB absence match", async () => {
+    process.env.ADMIN_EMAIL = "admin@example.com";
+    const findUnique = vi.fn(async () => null as { id: string } | null);
+    const create = vi.fn(async () => ({ id: "u_new_admin" }));
+    const mockDb = {
+      user: { findUnique, create },
+    } as unknown as PrismaClient;
+
+    delete process.env.ADMIN_PASSWORD_HASH;
+    await expect(
+      ensureConfiguredAdminAccount("admin@example.com", mockDb),
+    ).resolves.toBe(false);
+    expect(create).not.toHaveBeenCalled();
+
+    const syntheticBcryptHash =
+      "$2b$10$000000000000000000000u0000000000000000000000000000000";
+    process.env.ADMIN_PASSWORD_HASH = syntheticBcryptHash;
+
+    await expect(
+      ensureConfiguredAdminAccount("member@example.com", mockDb),
+    ).resolves.toBe(false);
+    expect(create).not.toHaveBeenCalled();
+
+    await expect(
+      ensureConfiguredAdminAccount("  ADMIN@EXAMPLE.COM  ", mockDb),
+    ).resolves.toBe(true);
+    expect(create).toHaveBeenCalledWith({
+      data: {
+        email: "admin@example.com",
+        name: "Administrator",
+        passwordHash: syntheticBcryptHash,
+        emailVerifiedAt: expect.any(Date),
+        isActive: true,
+      },
+    });
+
+    create.mockClear();
+    findUnique.mockResolvedValueOnce({ id: "u_existing_admin" });
+    await expect(
+      ensureConfiguredAdminAccount("admin@example.com", mockDb),
+    ).resolves.toBe(false);
+    expect(create).not.toHaveBeenCalled();
   });
 });

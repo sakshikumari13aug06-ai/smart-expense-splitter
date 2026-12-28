@@ -66,10 +66,18 @@ export function AdminLoginCard({
     [email],
   );
 
-  async function readJsonSafe(res: Response) {
-    const raw = await res.text();
+  async function postJsonWithTimeout(url: string, payload: unknown) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      return JSON.parse(raw) as {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      const raw = await res.text();
+      let json: {
         error?: string;
         challengeId?: string;
         channel?: "EMAIL" | "SMS";
@@ -78,10 +86,16 @@ export function AdminLoginCard({
         cooldownSeconds?: number;
         user?: { email?: string; isAdmin?: boolean };
       };
-    } catch {
-      return {
-        error: `Server returned an unexpected response (HTTP ${res.status}).`,
-      };
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        json = {
+          error: `Server returned an unexpected response (HTTP ${res.status}).`,
+        };
+      }
+      return { res, json };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -108,12 +122,10 @@ export function AdminLoginCard({
 
     try {
       const normalized = email.trim().toLowerCase();
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier: normalized, password }),
+      const { res, json } = await postJsonWithTimeout("/api/auth/login", {
+        identifier: normalized,
+        password,
       });
-      const json = await readJsonSafe(res);
       if (!res.ok) {
         setError(json.error ?? "Administrator sign in failed.");
         return;
@@ -133,8 +145,12 @@ export function AdminLoginCard({
 
       setPassword("");
       await finalizeAdminSession();
-    } catch {
-      setError("Network error while signing in. Please try again.");
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") {
+        setError("Request timed out waiting for server. Please retry.");
+      } else {
+        setError("Network error while signing in. Please try again.");
+      }
     } finally {
       lockRef.current = false;
       setSubmitting(false);
@@ -142,12 +158,10 @@ export function AdminLoginCard({
   }
 
   async function handleVerifyLoginOtp(challengeId: string, otp: string) {
-    const res = await fetch("/api/auth/login/otp/verify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ challengeId, otp }),
+    const { res, json } = await postJsonWithTimeout("/api/auth/login/otp/verify", {
+      challengeId,
+      otp,
     });
-    const json = await readJsonSafe(res);
     if (!res.ok) {
       throw new Error(json.error ?? "Invalid OTP code.");
     }
@@ -169,17 +183,17 @@ export function AdminLoginCard({
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-md rounded-3xl border border-slate-200/90 bg-white/95 p-7 shadow-xl shadow-slate-200/50 backdrop-blur"
+        className="w-full max-w-md rounded-2xl border border-slate-900/10 bg-white p-7 shadow-[0_20px_50px_-24px_rgba(11,20,17,0.18)]"
       >
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
-          <ShieldAlert className="h-6 w-6" />
+        <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-amber-50 text-amber-700 ring-1 ring-amber-200">
+          <ShieldAlert className="h-5 w-5" />
         </div>
-        <h1 className="mt-4 text-center text-xl font-bold text-slate-900">
+        <h1 className="mt-4 text-center text-xl font-bold tracking-tight text-[#0B1411]">
           Administrator Access Restricted
         </h1>
         <p className="mt-2 text-center text-sm text-slate-600">
           You are currently signed in as{" "}
-          <span className="font-semibold text-slate-900">
+          <span className="font-semibold text-[#0B1411]">
             {signedInNonAdminEmail}
           </span>
           . Only the configured administrator account can view or remove users.
@@ -190,7 +204,7 @@ export function AdminLoginCard({
             type="button"
             disabled={signingOut}
             onClick={handleSwitchAccount}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0B1411] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#13221D] disabled:opacity-60"
           >
             {signingOut ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -201,7 +215,7 @@ export function AdminLoginCard({
           </button>
           <Link
             href="/dashboard"
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
           >
             <ArrowLeft className="h-4 w-4" />
             Back to Groups Dashboard
@@ -218,21 +232,21 @@ export function AdminLoginCard({
       transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
       className="w-full max-w-md"
     >
-      <div className="mb-6 text-center">
-        <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3.5 py-1 text-xs font-semibold text-emerald-800">
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+      <div className="mb-6 text-left">
+        <div className="inline-flex items-center gap-2 border-l-2 border-emerald-700 pl-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-600">
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
           SettleFlow Admin Console
         </div>
-        <h1 className="mt-4 text-2xl font-bold tracking-tight text-slate-900">
+        <h1 className="mt-2.5 text-2xl font-bold tracking-tight text-[#0B1411] sm:text-3xl">
           Administrator Sign In
         </h1>
         <p className="mt-1.5 text-sm text-slate-600">
           Sign in with your authorized administrator Gmail account to inspect
-          registered users and manage accounts.
+          registered users, manage access, and verify OTP delivery.
         </p>
       </div>
 
-      <div className="rounded-3xl border border-slate-200/90 bg-white/95 p-6 shadow-xl shadow-slate-200/50 backdrop-blur sm:p-8">
+      <div className="rounded-2xl border border-slate-900/10 bg-white p-6 shadow-[0_20px_50px_-24px_rgba(11,20,17,0.18)] sm:p-7">
         <AnimatePresence mode="wait">
           {error && (
             <motion.div
@@ -348,7 +362,7 @@ export function AdminLoginCard({
             <button
               type="submit"
               disabled={submitting}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-[0.99] disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0B1411] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#13221D] active:scale-[0.99] disabled:opacity-60"
             >
               {submitting ? (
                 <>

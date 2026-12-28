@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { ensureConfiguredAdminAccount } from "@/lib/admin";
+import { isAdminEmail } from "@/lib/admin-config";
 import { createUserSession, toSessionUser, verifyPassword } from "@/lib/auth";
 import { parseAuthIdentifier } from "@/lib/auth-helpers";
 import { withPostgresAuthSchemaSync } from "@/lib/db-compat";
@@ -22,6 +24,10 @@ export async function POST(request: Request) {
     }
 
     return await withPostgresAuthSchemaSync(async () => {
+      if (parsed.type === "EMAIL" && isAdminEmail(parsed.normalized)) {
+        await ensureConfiguredAdminAccount(parsed.normalized);
+      }
+
       const user = await prisma.user.findUnique({
         where:
           parsed.type === "EMAIL"

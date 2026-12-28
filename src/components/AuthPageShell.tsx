@@ -4,13 +4,11 @@ import Link from "next/link";
 import { MotionConfig, motion } from "framer-motion";
 import {
   ArrowLeft,
-  Calculator,
-  CheckCircle2,
+  Check,
+  Lock,
   MailCheck,
-  ReceiptIndianRupee,
   Scale,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
@@ -26,220 +24,164 @@ export function AuthPageShell({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="bg-fintech-mesh relative flex min-h-dvh flex-col overflow-x-hidden">
-        {/* Subtle Animated Ambient Gradient Orbs */}
-        <motion.div
-          aria-hidden="true"
-          animate={{ x: [0, 24, 0], y: [0, -18, 0] }}
-          transition={{ duration: 14, repeat: Infinity, ease: "easeInOut" }}
-          className="pointer-events-none absolute -left-24 -top-24 h-80 w-80 rounded-full bg-emerald-300/20 blur-3xl"
-        />
-        <motion.div
-          aria-hidden="true"
-          animate={{ x: [0, -22, 0], y: [0, 20, 0] }}
-          transition={{ duration: 16, repeat: Infinity, ease: "easeInOut" }}
-          className="pointer-events-none absolute -bottom-24 -right-24 h-96 w-96 rounded-full bg-indigo-300/15 blur-3xl"
-        />
-
-        {/* Compact Top Bar */}
+      <div className="bg-fintech-mesh relative flex min-h-dvh flex-col">
+        {/* Top Bar */}
         <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-4 pt-5 sm:px-6 lg:px-8">
           <Link
             href="/"
-            className="group inline-flex items-center gap-2.5 text-slate-900"
+            className="group inline-flex items-center gap-2.5 text-[#0B1411]"
           >
-            <motion.div
-              whileHover={{ rotate: -6, scale: 1.06 }}
-              className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-sm shadow-emerald-600/20"
-            >
-              <Scale className="h-5 w-5" />
-            </motion.div>
-            <span className="text-base font-bold tracking-tight">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B1411] text-emerald-400 shadow-2xs ring-1 ring-slate-900/10 transition group-hover:scale-[1.03]">
+              <Scale className="h-4.5 w-4.5" />
+            </div>
+            <span className="text-[15px] font-bold tracking-[-0.02em]">
               SettleFlow
             </span>
           </Link>
 
           <Link
             href="/"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/85 px-3 py-1.5 text-xs font-semibold text-slate-600 shadow-2xs backdrop-blur transition hover:bg-white hover:text-slate-900"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-900/10 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Home
           </Link>
         </header>
 
-        {/* Main Responsive Split Container */}
-        <main className="relative z-10 mx-auto my-auto grid w-full max-w-6xl items-center gap-10 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:px-8 lg:py-10">
-          {/* Desktop Animated Welcome Column */}
-          <div className="hidden lg:col-span-6 lg:flex lg:flex-col">
-            <motion.div
-              key={`pill-${mode}`}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, ease: EASE }}
-              className="inline-flex w-fit items-center gap-2 rounded-full border border-emerald-200/90 bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 shadow-2xs backdrop-blur"
-            >
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-              </span>
-              {isLogin ? "Welcome Back · Resume Workspace" : "Welcome · Quick Setup"}
-            </motion.div>
+        {/* Split Editorial Workspace */}
+        <main className="relative z-10 mx-auto my-auto grid w-full max-w-6xl items-center gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:px-8">
+          {/* Left Dark Architectural Brand Panel (Desktop) */}
+          <motion.section
+            key={`panel-${mode}`}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, ease: EASE }}
+            className="bg-dark-grid hidden flex-col justify-between rounded-3xl border border-slate-900 p-9 text-white shadow-2xl shadow-slate-900/15 lg:col-span-6 lg:flex xl:p-11"
+          >
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-md border border-emerald-400/25 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                {isLogin ? "Welcome Back" : "Welcome"}
+              </div>
 
-            <motion.h2
-              key={`heading-${mode}`}
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, delay: 0.06, ease: EASE }}
-              className="mt-5 text-4xl font-extrabold tracking-tight text-slate-900 xl:text-5xl xl:leading-[1.08]"
-            >
-              {isLogin ? (
-                <>
-                  Welcome back,{" "}
-                  <span className="bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 bg-clip-text text-transparent">
-                    your ledger awaits
-                  </span>
-                  .
-                </>
-              ) : (
-                <>
-                  Welcome to{" "}
-                  <span className="bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 bg-clip-text text-transparent">
-                    effortless group splits
-                  </span>
-                  .
-                </>
-              )}
-            </motion.h2>
+              <motion.h2
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, delay: 0.06, ease: EASE }}
+                className="mt-5 text-3xl font-bold tracking-[-0.03em] text-white xl:text-[40px] xl:leading-[1.1]"
+              >
+                {isLogin
+                  ? "Welcome back to your ₹ ledger."
+                  : "Welcome to clean group accounting."}
+              </motion.h2>
 
-            <motion.p
-              key={`sub-${mode}`}
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5, delay: 0.12, ease: EASE }}
-              className="mt-4 max-w-lg text-base leading-relaxed text-slate-600"
-            >
-              {isLogin
-                ? "Pick up right where you left off—review ₹ balances, split new group receipts Equally or Manually, and export clean PDF/CSV summaries."
-                : "Verify once via our Gmail OTP Gateway, invite roommates or trip friends, and calculate minimum settlement transfers automatically."}
-            </motion.p>
+              <motion.p
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.45, delay: 0.12, ease: EASE }}
+                className="mt-4 max-w-md text-sm leading-relaxed text-slate-300"
+              >
+                {isLogin
+                  ? "Sign in with your verified Gmail or mobile account to check real-time balances, split new receipts, and settle up in minimum transfers."
+                  : "Verify your Gmail via our 6-digit OTP Gateway, create shared trip or household ledgers, and track every rupee to exact paise precision."}
+              </motion.p>
+            </div>
 
-            {/* Staggered Floating Feature Cards */}
-            <div className="mt-8 space-y-3.5 max-w-lg">
+            {/* Clean Architectural Cards */}
+            <div className="mt-10 space-y-3">
               {isLogin ? (
                 <>
                   <motion.div
-                    initial={{ opacity: 0, x: -16 }}
+                    initial={{ opacity: 0, x: -10 }}
                     animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.45, delay: 0.18, ease: EASE }}
-                    whileHover={{ y: -2 }}
-                    className="flex items-center justify-between rounded-2xl border border-slate-200/90 bg-white/90 p-4 shadow-sm backdrop-blur"
+                    transition={{ duration: 0.4, delay: 0.18, ease: EASE }}
+                    className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3.5"
                   >
-                    <div className="flex items-center gap-3.5">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
-                        <ReceiptIndianRupee className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-bold text-slate-900">
-                          Real-Time ₹ Net Balances
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          Greedy settlement solver reduces transfers to &le; N−1
-                        </p>
-                      </div>
+                    <div>
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                        Active Ledger Sample
+                      </p>
+                      <p className="mt-0.5 text-sm font-semibold text-white">
+                        Indiranagar Flat 4B · 4 members
+                      </p>
                     </div>
-                    <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700">
-                      Synced
+                    <span className="font-mono text-sm font-semibold text-emerald-400 tabular-nums">
+                      +₹3,420.00
                     </span>
                   </motion.div>
 
                   <motion.div
-                    initial={{ opacity: 0, x: -16 }}
+                    initial={{ opacity: 0, x: -10 }}
                     animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.45, delay: 0.26, ease: EASE }}
-                    whileHover={{ y: -2 }}
-                    className="flex items-center justify-between rounded-2xl border border-slate-200/90 bg-white/90 p-4 shadow-sm backdrop-blur"
+                    transition={{ duration: 0.4, delay: 0.25, ease: EASE }}
+                    className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3.5"
                   >
-                    <div className="flex items-center gap-3.5">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700">
-                        <MailCheck className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <p className="text-sm font-bold text-slate-900">
-                          Gmail OTP Gateway Protected
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          6-digit single-use verification &amp; encrypted sessions
-                        </p>
-                      </div>
+                    <div className="flex items-center gap-3">
+                      <MailCheck className="h-4 w-4 text-emerald-400" />
+                      <span className="text-xs font-medium text-slate-200">
+                        Gmail OTP Gateway · Expiring 6-digit verification
+                      </span>
                     </div>
-                    <ShieldCheck className="h-5 w-5 text-emerald-600" />
+                    <Lock className="h-3.5 w-3.5 text-slate-400" />
                   </motion.div>
                 </>
               ) : (
-                <>
+                <div className="divide-y divide-white/10 rounded-2xl border border-white/10 bg-white/[0.04]">
                   {[
                     {
-                      icon: MailCheck,
-                      tone: "bg-emerald-100 text-emerald-700",
-                      title: "Gmail OTP Verification Gateway",
-                      desc: "Instant 6-digit code dispatched to activate your verified account.",
-                      badge: "Step 1",
+                      num: "01",
+                      title: "Register & Verify Gmail OTP",
+                      detail: "6-digit single-use code dispatched directly via Gmail",
                     },
                     {
-                      icon: Calculator,
-                      tone: "bg-teal-100 text-teal-700",
-                      title: "Equal & Manual Splits + Calculator",
-                      desc: "Paise-accurate equal division or custom per-member ₹ amounts.",
-                      badge: "Step 2",
+                      num: "02",
+                      title: "Equal or Manual ₹ Splits",
+                      detail: "Fair remainder rounding & built-in expense calculator",
                     },
                     {
-                      icon: Sparkles,
-                      tone: "bg-indigo-100 text-indigo-700",
-                      title: "One-Click Settlement & Exports",
-                      desc: "Invite members by link and download formula-safe CSV/PDF ledgers.",
-                      badge: "Step 3",
+                      num: "03",
+                      title: "Minimal Settlement & Exports",
+                      detail: "Greedy solver plus formula-safe CSV & PDF audit",
                     },
-                  ].map((item, idx) => {
-                    const Icon = item.icon;
-                    return (
-                      <motion.div
-                        key={item.title}
-                        initial={{ opacity: 0, x: -16 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{
-                          duration: 0.45,
-                          delay: 0.16 + idx * 0.08,
-                          ease: EASE,
-                        }}
-                        whileHover={{ y: -2 }}
-                        className="flex items-center justify-between rounded-2xl border border-slate-200/90 bg-white/90 p-4 shadow-sm backdrop-blur"
-                      >
-                        <div className="flex items-center gap-3.5">
-                          <div
-                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${item.tone}`}
-                          >
-                            <Icon className="h-5 w-5" />
-                          </div>
-                          <div>
-                            <p className="text-sm font-bold text-slate-900">
-                              {item.title}
-                            </p>
-                            <p className="text-xs text-slate-500">{item.desc}</p>
-                          </div>
-                        </div>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700">
-                          <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                          {item.badge}
+                  ].map((step, idx) => (
+                    <motion.div
+                      key={step.num}
+                      initial={{ opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{
+                        duration: 0.35,
+                        delay: 0.16 + idx * 0.07,
+                        ease: EASE,
+                      }}
+                      className="flex items-center justify-between gap-3 px-4 py-3.5"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <span className="font-mono text-xs font-bold text-emerald-400">
+                          {step.num}
                         </span>
-                      </motion.div>
-                    );
-                  })}
-                </>
+                        <div>
+                          <p className="text-xs font-semibold text-white">
+                            {step.title}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            {step.detail}
+                          </p>
+                        </div>
+                      </div>
+                      <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    </motion.div>
+                  ))}
+                </div>
               )}
             </div>
-          </div>
 
-          {/* Auth Card Column */}
+            <div className="mt-8 flex items-center gap-2 border-t border-white/10 pt-5 text-xs text-slate-400">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              <span>Integer-cent accounting · Database-backed sessions</span>
+            </div>
+          </motion.section>
+
+          {/* Right Form Column */}
           <div className="flex justify-center lg:col-span-6 lg:justify-end">
             {children}
           </div>

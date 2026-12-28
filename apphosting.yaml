@@ -52,3 +52,9 @@ env:
     secret: settleflow-admin-email
     availability:
       - RUNTIME
+
+  - variable: ADMIN_PASSWORD_HASH
+    secret: settleflow-admin-password-hash
+    availability:
+      - BUILD
+      - RUNTIME

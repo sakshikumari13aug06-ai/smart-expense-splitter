@@ -29,18 +29,20 @@ export function Navbar({ user }: { user: NavbarUser | null }) {
   }
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/80 backdrop-blur-md">
+    <header className="sticky top-0 z-30 border-b border-slate-900/[0.08] bg-white/90 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
         <div className="flex items-center gap-6">
           <Link
             href={user ? "/dashboard" : "/"}
-            className="group flex items-center gap-2.5 text-slate-900 transition"
+            className="group flex items-center gap-2.5 text-[#0B1411] transition"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-sm shadow-emerald-600/20 transition duration-300 group-hover:scale-105">
-              <Scale className="h-5 w-5" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B1411] text-emerald-400 shadow-2xs ring-1 ring-slate-900/10 transition duration-200 group-hover:scale-[1.03]">
+              <Scale className="h-4.5 w-4.5" />
             </div>
             <div className="leading-tight">
-              <span className="text-base font-bold tracking-tight">SettleFlow</span>
+              <span className="text-[15px] font-bold tracking-[-0.02em]">
+                SettleFlow
+              </span>
             </div>
           </Link>
 

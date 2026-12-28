@@ -32,7 +32,7 @@ async function HeroActions() {
     <div className="mt-8 flex flex-wrap items-center gap-3">
       <Link
         href="/register"
-        className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white shadow-md shadow-slate-900/10 transition hover:bg-slate-800 active:scale-[0.99]"
+        className="inline-flex items-center gap-2 rounded-xl bg-[#0B1411] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#14231D] active:scale-[0.99]"
       >
         <Mail className="h-4 w-4 text-emerald-400" />
         Get Started with Gmail
@@ -41,7 +41,7 @@ async function HeroActions() {
       <DemoQuickLaunchButton />
       <Link
         href="/login"
-        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-4 py-3 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-white"
+        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/10 bg-white px-4 py-3 text-sm font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50"
       >
         Sign in
       </Link>

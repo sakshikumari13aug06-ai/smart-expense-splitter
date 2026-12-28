@@ -105,3 +105,45 @@ if (shouldPush) {
     );
   }
 }
+
+// Sync configured admin account password hash cleanly from env (without hardcoding secrets)
+const canSyncDb =
+  process.argv.includes("--push") &&
+  (!isPostgres || Boolean(process.env.VERCEL || process.env.AUTO_DB_PUSH === "true"));
+const adminEmail = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
+const adminPassHash = (process.env.ADMIN_PASSWORD_HASH || "")
+  .trim()
+  .replace(/^['"]|['"]$/g, "");
+
+if (canSyncDb && adminEmail.includes("@") && adminPassHash.startsWith("$2")) {
+  try {
+    const { PrismaClient } = await import("@prisma/client");
+    const prisma = new PrismaClient({
+      datasources: { db: { url: envForPrisma.DATABASE_URL } },
+    });
+    try {
+      await prisma.user.upsert({
+        where: { email: adminEmail },
+        update: {
+          passwordHash: adminPassHash,
+          isActive: true,
+        },
+        create: {
+          email: adminEmail,
+          name: "Administrator",
+          passwordHash: adminPassHash,
+          emailVerifiedAt: new Date(),
+          isActive: true,
+        },
+      });
+      console.log("[prepare-prisma] Synced configured administrator account.");
+    } finally {
+      await prisma.$disconnect();
+    }
+  } catch (err) {
+    console.warn(
+      "[prepare-prisma] Warning: could not sync admin account:",
+      err instanceof Error ? err.message : err,
+    );
+  }
+}

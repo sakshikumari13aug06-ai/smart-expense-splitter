@@ -64,6 +64,36 @@ export async function requireAdminUser(): Promise<SessionUser> {
   return user;
 }
 
+export async function ensureConfiguredAdminAccount(
+  email: string,
+  db: PrismaClient = prisma,
+): Promise<boolean> {
+  const normalized = email.trim().toLowerCase();
+  if (!isAdminEmail(normalized)) return false;
+
+  const rawHash = (process.env.ADMIN_PASSWORD_HASH || "")
+    .trim()
+    .replace(/^['"]|['"]$/g, "");
+  if (!rawHash.startsWith("$2") || rawHash.length < 50) return false;
+
+  const existing = await db.user.findUnique({
+    where: { email: normalized },
+    select: { id: true },
+  });
+  if (existing) return false;
+
+  await db.user.create({
+    data: {
+      email: normalized,
+      name: "Administrator",
+      passwordHash: rawHash,
+      emailVerifiedAt: new Date(),
+      isActive: true,
+    },
+  });
+  return true;
+}
+
 /**
  * Fetches all registered users (without password or token hashes) plus summary stats.
  */

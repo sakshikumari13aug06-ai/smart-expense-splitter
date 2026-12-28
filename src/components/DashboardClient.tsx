@@ -177,7 +177,7 @@ export function DashboardClient({
               setMemberRows([{ displayName: "", email: "" }]);
               setShowCreateModal(true);
             }}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 active:scale-[0.99]"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0B1411] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#13221D] active:scale-[0.99]"
           >
             <Plus className="h-4 w-4" />
             New Group
@@ -212,7 +212,7 @@ export function DashboardClient({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3, delay: idx * 0.06 }}
-            className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs transition hover:shadow-md"
+            className="rounded-2xl border border-slate-900/10 bg-white p-5 shadow-2xs transition hover:border-slate-900/20 hover:shadow-md"
           >
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               {kpi.label}
@@ -250,7 +250,7 @@ export function DashboardClient({
               <button
                 type="button"
                 onClick={() => setShowCreateModal(true)}
-                className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0B1411] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#13221D]"
               >
                 <Plus className="h-4 w-4" />
                 Create First Group
