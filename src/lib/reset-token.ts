@@ -1,20 +1,50 @@
 import "server-only";
 import crypto from "node:crypto";
+import { DomainError } from "./groups";
 
 export const RESET_TOKEN_TTL_MINUTES = 10;
 
-function getResetSigningSecret(): string {
-  const secret = (
-    process.env.AUTH_SECRET ||
-    process.env.SESSION_SECRET ||
-    ""
-  ).trim();
-  if (secret.length < 16) {
-    throw new Error(
-      "Server configuration error: AUTH_SECRET (min 16 characters) is required for password reset verification.",
-    );
+function cleanSecret(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
   }
-  return secret;
+  return trimmed;
+}
+
+export function getResetSigningSecret(): string {
+  for (const key of ["AUTH_SECRET", "SESSION_SECRET", "NEXTAUTH_SECRET"] as const) {
+    const val = cleanSecret(process.env[key]);
+    if (val.length >= 16) {
+      return val;
+    }
+  }
+
+  // Fallback: derive a deterministic runtime key from configured server secrets so
+  // password reset verification never crashes if AUTH_SECRET wasn't explicitly set.
+  const fallbackEntropy = [
+    cleanSecret(process.env.DATABASE_URL),
+    cleanSecret(process.env.POSTGRES_PRISMA_URL),
+    cleanSecret(process.env.RESEND_API_KEY),
+    cleanSecret(process.env.SMTP_PASS),
+  ]
+    .filter((v) => v.length > 0)
+    .join("|");
+
+  if (fallbackEntropy.length > 0) {
+    return crypto
+      .createHmac("sha256", "settleflow-reset-token-key-v1")
+      .update(fallbackEntropy)
+      .digest("hex");
+  }
+
+  throw new DomainError(
+    "Server configuration error: AUTH_SECRET (min 16 characters) is required for password reset verification.",
+    500,
+  );
 }
 
 export function hashResetToken(rawToken: string): string {
@@ -35,7 +65,7 @@ export function issueSignedResetToken(challengeId: string): {
 } {
   const cleanChallengeId = challengeId.trim();
   if (!cleanChallengeId || cleanChallengeId.includes(".")) {
-    throw new Error("Invalid OTP challenge identifier for reset token.");
+    throw new DomainError("Invalid OTP challenge identifier for reset token.", 400);
   }
 
   const secret = getResetSigningSecret();

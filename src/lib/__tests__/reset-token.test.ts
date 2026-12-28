@@ -8,10 +8,13 @@ import {
 } from "../reset-token";
 
 const origSecret = process.env.AUTH_SECRET;
+const origDb = process.env.DATABASE_URL;
 
 afterEach(() => {
   if (origSecret === undefined) delete process.env.AUTH_SECRET;
   else process.env.AUTH_SECRET = origSecret;
+  if (origDb === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = origDb;
 });
 
 describe("signed password reset tokens", () => {
@@ -38,5 +41,17 @@ describe("signed password reset tokens", () => {
     expect(parseAndVerifySignedResetToken(`chk_other.${nonce}.${sig}`)).toBeNull();
     expect(parseAndVerifySignedResetToken(`${cid}.${nonce}.tamperedsig123`)).toBeNull();
     expect(parseAndVerifySignedResetToken("")).toBeNull();
+  });
+
+  it("derives deterministic signing key from server database URL when AUTH_SECRET is missing or short", () => {
+    process.env.AUTH_SECRET = "short";
+    process.env.DATABASE_URL = "postgresql://user:pass@localhost:5432/db";
+
+    const issued = issueSignedResetToken("chk_fallback");
+    const parsed = parseAndVerifySignedResetToken(issued.token);
+    expect(parsed).toEqual({
+      challengeId: "chk_fallback",
+      tokenHash: issued.tokenHash,
+    });
   });
 });

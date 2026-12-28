@@ -4,6 +4,7 @@ import { handleApiError, parseJsonBody } from "@/lib/http";
 import { extractClientIp, verifyOtpChallenge } from "@/lib/otp";
 import { prisma } from "@/lib/prisma";
 import {
+  getResetSigningSecret,
   issueSignedResetToken,
   RESET_TOKEN_TTL_MINUTES,
 } from "@/lib/reset-token";
@@ -13,6 +14,8 @@ export async function POST(request: Request) {
   try {
     const body = await parseJsonBody(request);
     const data = otpVerifyChallengeSchema.parse(body);
+    // Validate reset signing configuration before consuming the single-use OTP.
+    getResetSigningSecret();
 
     return await withPostgresAuthSchemaSync(async () => {
       const challenge = await verifyOtpChallenge({
