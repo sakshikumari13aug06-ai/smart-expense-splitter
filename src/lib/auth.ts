@@ -69,14 +69,21 @@ export async function createUserSession(userId: string): Promise<void> {
   const tokenHash = hashSessionToken(rawToken);
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
 
+  const loggedInAt = new Date();
   await withPostgresAuthSchemaSync(() =>
-    prisma.userSession.create({
-      data: {
-        userId,
-        tokenHash,
-        expiresAt,
-      },
-    }),
+    Promise.all([
+      prisma.userSession.create({
+        data: {
+          userId,
+          tokenHash,
+          expiresAt,
+        },
+      }),
+      prisma.user.update({
+        where: { id: userId },
+        data: { lastLoginAt: loggedInAt },
+      }),
+    ]),
   );
 
   const [store, secure] = await Promise.all([

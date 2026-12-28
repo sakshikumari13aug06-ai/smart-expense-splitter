@@ -16,6 +16,7 @@ model User {
   emailVerifiedAt     DateTime?
   mobileVerifiedAt    DateTime?
   isActive            Boolean              @default(true)
+  lastLoginAt         DateTime?
   memberships         GroupMember[]
   createdGroups       Group[]              @relation("GroupCreator")
   createdExpenses     Expense[]            @relation("ExpenseCreator")
@@ -23,6 +24,7 @@ model User {
   sessions            UserSession[]
   passwordResetTokens PasswordResetToken[]
   otpChallenges       OtpChallenge[]
+  notifications       UserNotification[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 }
@@ -163,4 +165,21 @@ model OtpRateLimit {
   count       Int      @default(0)
   windowStart DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+model UserNotification {
+  id                String    @id @default(cuid())
+  userId            String
+  title             String
+  message           String
+  category          String    @default("SYSTEM") // ANNOUNCEMENT | REMINDER | SECURITY | SETTLEMENT | SYSTEM
+  channel           String    @default("IN_APP") // IN_APP | EMAIL | BOTH
+  dispatchedByEmail String?
+  emailDelivered    Boolean   @default(false)
+  readAt            DateTime?
+  createdAt         DateTime  @default(now())
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
 }

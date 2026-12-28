@@ -23,6 +23,7 @@ async function runIdempotentPostgresAuthDdl(): Promise<void> {
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "emailVerifiedAt" TIMESTAMP(3)`,
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mobileVerifiedAt" TIMESTAMP(3)`,
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true`,
+    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "lastLoginAt" TIMESTAMP(3)`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "User_mobileNumber_key" ON "User"("mobileNumber")`,
     `CREATE TABLE IF NOT EXISTS "UserSession" (
       "id" TEXT NOT NULL,
@@ -76,6 +77,22 @@ async function runIdempotentPostgresAuthDdl(): Promise<void> {
       CONSTRAINT "OtpRateLimit_pkey" PRIMARY KEY ("id")
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "OtpRateLimit_key_key" ON "OtpRateLimit"("key")`,
+    `CREATE TABLE IF NOT EXISTS "UserNotification" (
+      "id" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "title" TEXT NOT NULL,
+      "message" TEXT NOT NULL,
+      "category" TEXT NOT NULL DEFAULT 'SYSTEM',
+      "channel" TEXT NOT NULL DEFAULT 'IN_APP',
+      "dispatchedByEmail" TEXT,
+      "emailDelivered" BOOLEAN NOT NULL DEFAULT false,
+      "readAt" TIMESTAMP(3),
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "UserNotification_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "UserNotification_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS "UserNotification_userId_createdAt_idx" ON "UserNotification"("userId", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "UserNotification_userId_readAt_idx" ON "UserNotification"("userId", "readAt")`,
   ];
 
   for (const sql of statements) {

@@ -16,6 +16,7 @@ export interface AdminUserRecord {
   isActive: boolean;
   isAdmin: boolean;
   isDemo: boolean;
+  lastLoginAt: string | null;
   createdAt: string;
   updatedAt: string;
   counts: {
@@ -34,6 +35,7 @@ export interface AdminUsersOverview {
     filteredUsers: number;
     verifiedUsers: number;
     adminUsers: number;
+    recentLogins24h: number;
     totalGroups: number;
     totalExpenses: number;
     adminConfigured: boolean;
@@ -115,6 +117,7 @@ export async function listUsersForAdmin(
           emailVerifiedAt: true,
           mobileVerifiedAt: true,
           isActive: true,
+          lastLoginAt: true,
           createdAt: true,
           updatedAt: true,
           _count: {
@@ -146,6 +149,7 @@ export async function listUsersForAdmin(
       isActive: row.isActive,
       isAdmin: isAdminEmail(row.email),
       isDemo: row.email.toLowerCase().endsWith("@splitwise-demo.dev"),
+      lastLoginAt: row.lastLoginAt ? row.lastLoginAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
       counts: {
@@ -157,6 +161,7 @@ export async function listUsersForAdmin(
       },
     }));
 
+    const dayAgoMs = Date.now() - 24 * 60 * 60 * 1000;
     const filtered = query
       ? mapped.filter(
           (u) =>
@@ -175,6 +180,10 @@ export async function listUsersForAdmin(
           (u) => Boolean(u.emailVerifiedAt || u.mobileVerifiedAt),
         ).length,
         adminUsers: mapped.filter((u) => u.isAdmin).length,
+        recentLogins24h: mapped.filter(
+          (u) =>
+            u.lastLoginAt !== null && new Date(u.lastLoginAt).getTime() >= dayAgoMs,
+        ).length,
         totalGroups,
         totalExpenses,
         adminConfigured: getConfiguredAdminEmails().length > 0,
@@ -299,6 +308,7 @@ export async function deleteUserByAdmin(
         targetUser.email,
         ...(targetUser.mobileNumber ? [targetUser.mobileNumber] : []),
       ];
+      await tx.userNotification.deleteMany({ where: { userId: cleanTargetId } });
       await tx.userSession.deleteMany({ where: { userId: cleanTargetId } });
       await tx.passwordResetToken.deleteMany({
         where: { userId: cleanTargetId },

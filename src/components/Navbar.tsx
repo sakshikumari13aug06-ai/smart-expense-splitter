@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { LayoutDashboard, LogOut, Scale, ShieldCheck } from "lucide-react";
 import { DeviceAccessButton } from "./DeviceAccessModal";
+import { NotificationBell } from "./NotificationBell";
 
 export interface NavbarUser {
   id: string;
@@ -79,6 +80,7 @@ export function Navbar({ user }: { user: NavbarUser | null }) {
             </Link>
           )}
           <DeviceAccessButton />
+          {user && <NotificationBell />}
           {user ? (
             <>
               <div className="hidden sm:flex flex-col items-end text-right">
@@ -117,7 +119,7 @@ export function Navbar({ user }: { user: NavbarUser | null }) {
               </Link>
               <Link
                 href="/register"
-                className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 hover:shadow"
+                className="rounded-xl bg-[#0B1411] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#13221D] hover:shadow"
               >
                 Get Started
               </Link>

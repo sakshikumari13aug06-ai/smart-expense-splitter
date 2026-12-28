@@ -275,7 +275,45 @@ function buildEmailHtml(
   `.trim();
 }
 
-async function sendEmailViaResend(payload: SendOtpPayload): Promise<void> {
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function buildNotificationEmailHtml(input: {
+  title: string;
+  message: string;
+  categoryLabel: string;
+}): string {
+  const safeTitle = escapeHtml(input.title);
+  const safeCategory = escapeHtml(input.categoryLabel);
+  const safeMessage = escapeHtml(input.message).replace(/\r?\n/g, "<br />");
+  return `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; color: #0b1411; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px;">
+      <p style="margin: 0 0 8px; font-size: 11px; font-weight: 700; color: #047857; letter-spacing: 0.08em; text-transform: uppercase;">SettleFlow · ${safeCategory}</p>
+      <h2 style="margin: 0 0 12px; font-size: 19px; color: #0b1411;">${safeTitle}</h2>
+      <div style="padding: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; font-size: 14px; line-height: 1.6; color: #334155;">
+        ${safeMessage}
+      </div>
+      <p style="margin: 18px 0 0; font-size: 12px; color: #64748b;">
+        Sent from your SettleFlow workspace notification gateway.
+      </p>
+    </div>
+  `.trim();
+}
+
+interface RawEmailMessage {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+async function sendRawEmailViaResend(msg: RawEmailMessage): Promise<void> {
   const { configured, apiKey, from } = getResendConfig();
   if (!configured) {
     throw new OtpConfigError(
@@ -283,7 +321,6 @@ async function sendEmailViaResend(payload: SendOtpPayload): Promise<void> {
     );
   }
 
-  const subject = getPurposeTitle(payload.purpose);
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
@@ -292,25 +329,21 @@ async function sendEmailViaResend(payload: SendOtpPayload): Promise<void> {
     },
     body: JSON.stringify({
       from,
-      to: [payload.target],
-      subject,
-      text: `${subject}: ${payload.otp} (expires in ${payload.expiresInMinutes} minutes).`,
-      html: buildEmailHtml(
-        payload.purpose,
-        payload.otp,
-        payload.expiresInMinutes,
-      ),
+      to: [msg.to],
+      subject: msg.subject,
+      text: msg.text,
+      html: msg.html,
     }),
   });
 
   if (!res.ok) {
     throw new OtpDeliveryError(
-      `Email OTP delivery failed via Resend (HTTP ${res.status}).`,
+      `Email delivery failed via Resend (HTTP ${res.status}).`,
     );
   }
 }
 
-async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
+async function sendRawEmailViaSmtp(msg: RawEmailMessage): Promise<void> {
   const { configured, host, port, rawPort, secure, user, pass, from } =
     getSmtpConfig();
 
@@ -332,18 +365,13 @@ async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
     auth: { user, pass },
   });
 
-  const subject = getPurposeTitle(payload.purpose);
   try {
     await transporter.sendMail({
       from,
-      to: payload.target,
-      subject,
-      text: `${subject}: ${payload.otp} (expires in ${payload.expiresInMinutes} minutes).`,
-      html: buildEmailHtml(
-        payload.purpose,
-        payload.otp,
-        payload.expiresInMinutes,
-      ),
+      to: msg.to,
+      subject: msg.subject,
+      text: msg.text,
+      html: msg.html,
     });
   } catch (err) {
     const smtpErr = err as { code?: string; responseCode?: number };
@@ -354,9 +382,80 @@ async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
       );
     }
     throw new OtpDeliveryError(
-      `Failed to deliver verification email via SMTP${code ? ` (${code})` : ""}. Check SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.`,
+      `Failed to deliver email via SMTP${code ? ` (${code})` : ""}. Check SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.`,
     );
   }
+}
+
+export async function deliverTransactionalEmailWithMeta(
+  msg: RawEmailMessage,
+): Promise<{
+  dispatchedVia: "GMAIL_SMTP" | "RESEND";
+  fallbackUsed: boolean;
+}> {
+  const mode = getGatewayMode();
+  const smtp = getSmtpConfig();
+  const resend = getResendConfig();
+
+  if (mode === "resend") {
+    if (!resend.configured) {
+      throw new OtpConfigError(
+        "Resend email credentials are missing. Configure RESEND_API_KEY and RESEND_FROM_EMAIL.",
+      );
+    }
+    await sendRawEmailViaResend(msg);
+    return { dispatchedVia: "RESEND", fallbackUsed: false };
+  }
+
+  if (mode === "gmail") {
+    if (!smtp.configured) {
+      throw new OtpConfigError(
+        "Gmail SMTP gateway credentials are incomplete. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.",
+      );
+    }
+    await sendRawEmailViaSmtp(msg);
+    return { dispatchedVia: "GMAIL_SMTP", fallbackUsed: false };
+  }
+
+  if (smtp.configured) {
+    try {
+      await sendRawEmailViaSmtp(msg);
+      return { dispatchedVia: "GMAIL_SMTP", fallbackUsed: false };
+    } catch (gmailErr) {
+      if (resend.configured) {
+        console.warn(
+          "[otp-gateway] Gmail SMTP dispatch failed, falling back to Resend:",
+          (gmailErr as Error).message,
+        );
+        await sendRawEmailViaResend(msg);
+        return { dispatchedVia: "RESEND", fallbackUsed: true };
+      }
+      throw gmailErr;
+    }
+  }
+
+  if (resend.configured) {
+    await sendRawEmailViaResend(msg);
+    return { dispatchedVia: "RESEND", fallbackUsed: false };
+  }
+
+  throw new OtpConfigError(
+    "Email OTP delivery is not configured on the server. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS (or RESEND_API_KEY + RESEND_FROM_EMAIL).",
+  );
+}
+
+export async function deliverNotificationEmailWithMeta(input: {
+  to: string;
+  title: string;
+  message: string;
+  categoryLabel: string;
+}) {
+  return deliverTransactionalEmailWithMeta({
+    to: input.to,
+    subject: `SettleFlow: ${input.title}`,
+    text: `[${input.categoryLabel}] ${input.title}\n\n${input.message}\n\nSent from SettleFlow.`,
+    html: buildNotificationEmailHtml(input),
+  });
 }
 
 async function sendSmsViaTwilio(payload: SendOtpPayload): Promise<void> {
@@ -412,57 +511,17 @@ export async function deliverOtpWithMeta(payload: SendOtpPayload): Promise<{
   fallbackUsed: boolean;
 }> {
   if (payload.channel === "EMAIL") {
-    const mode = getGatewayMode();
-    const smtp = getSmtpConfig();
-    const resend = getResendConfig();
-
-    if (mode === "resend") {
-      if (!resend.configured) {
-        throw new OtpConfigError(
-          "Resend email credentials are missing. Configure RESEND_API_KEY and RESEND_FROM_EMAIL.",
-        );
-      }
-      await sendEmailViaResend(payload);
-      return { dispatchedVia: "RESEND", fallbackUsed: false };
-    }
-
-    if (mode === "gmail") {
-      if (!smtp.configured) {
-        throw new OtpConfigError(
-          "Gmail SMTP gateway credentials are incomplete. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS.",
-        );
-      }
-      await sendEmailViaSmtp(payload);
-      return { dispatchedVia: "GMAIL_SMTP", fallbackUsed: false };
-    }
-
-    // Auto mode: prioritize Gmail SMTP dispatch first; if Gmail fails and Resend is
-    // configured as backup, fall back cleanly so users still receive their OTP.
-    if (smtp.configured) {
-      try {
-        await sendEmailViaSmtp(payload);
-        return { dispatchedVia: "GMAIL_SMTP", fallbackUsed: false };
-      } catch (gmailErr) {
-        if (resend.configured) {
-          console.warn(
-            "[otp-gateway] Gmail SMTP dispatch failed, falling back to Resend:",
-            (gmailErr as Error).message,
-          );
-          await sendEmailViaResend(payload);
-          return { dispatchedVia: "RESEND", fallbackUsed: true };
-        }
-        throw gmailErr;
-      }
-    }
-
-    if (resend.configured) {
-      await sendEmailViaResend(payload);
-      return { dispatchedVia: "RESEND", fallbackUsed: false };
-    }
-
-    throw new OtpConfigError(
-      "Email OTP delivery is not configured on the server. Set SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS (or RESEND_API_KEY + RESEND_FROM_EMAIL).",
-    );
+    const subject = getPurposeTitle(payload.purpose);
+    return deliverTransactionalEmailWithMeta({
+      to: payload.target,
+      subject,
+      text: `${subject}: ${payload.otp} (expires in ${payload.expiresInMinutes} minutes).`,
+      html: buildEmailHtml(
+        payload.purpose,
+        payload.otp,
+        payload.expiresInMinutes,
+      ),
+    });
   }
 
   await sendSmsViaTwilio(payload);

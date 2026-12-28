@@ -73,12 +73,10 @@ console.log(
 );
 runPrisma(["generate", `--schema=${schemaPath}`]);
 
-// On build (Vercel/CI) with Postgres, or locally if SQLite DB file is missing, ensure schema is pushed
+// On build (Vercel/CI) with Postgres, or locally with SQLite, ensure schema is pushed
 const shouldPush =
   process.argv.includes("--push") &&
-  (isPostgres
-    ? Boolean(process.env.VERCEL || process.env.AUTO_DB_PUSH === "true")
-    : !fs.existsSync(path.join(ROOT, "prisma", "dev.db")));
+  (!isPostgres || Boolean(process.env.VERCEL || process.env.AUTO_DB_PUSH === "true"));
 
 if (shouldPush) {
   try {

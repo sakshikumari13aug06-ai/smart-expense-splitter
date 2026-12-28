@@ -1,16 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowLeft,
   BadgeCheck,
+  Bell,
   CheckCircle2,
+  Clock,
   Loader2,
   Lock,
   Mail,
+  Megaphone,
   Phone,
   RefreshCw,
   Search,
@@ -21,6 +24,12 @@ import {
   X,
 } from "lucide-react";
 import type { AdminUserRecord, AdminUsersOverview } from "@/lib/admin";
+import type {
+  AdminDispatchHistoryItem,
+  NotificationAudience,
+  NotificationCategory,
+  NotificationDeliveryChannel,
+} from "@/lib/notifications";
 
 export interface OtpGatewayDiagnosticsView {
   emailConfigured: boolean;
@@ -44,6 +53,19 @@ function formatShortDate(iso: string): string {
     day: "2-digit",
     month: "short",
     year: "numeric",
+  });
+}
+
+function formatLoginTimestamp(iso: string | null): string {
+  if (!iso) return "Never";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "Never";
+  return date.toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 
@@ -94,17 +116,35 @@ export function AdminPanelClient({
   currentAdminId,
   currentAdminEmail,
   initialGateway,
+  initialDispatches = [],
 }: {
   initialOverview: AdminUsersOverview;
   currentAdminId: string;
   currentAdminEmail: string;
   initialGateway: OtpGatewayDiagnosticsView;
+  initialDispatches?: AdminDispatchHistoryItem[];
 }) {
   const [overview, setOverview] = useState<AdminUsersOverview>(initialOverview);
   const [gateway, setGateway] = useState<OtpGatewayDiagnosticsView>(initialGateway);
   const [gatewayBusy, setGatewayBusy] = useState<"verify" | "send_test" | null>(null);
   const [testEmail, setTestEmail] = useState("");
   const [gatewayNotice, setGatewayNotice] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const dispatcherRef = useRef<HTMLDivElement>(null);
+  const [dispatches, setDispatches] =
+    useState<AdminDispatchHistoryItem[]>(initialDispatches);
+  const [audience, setAudience] = useState<NotificationAudience>("ALL");
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [notifyCategory, setNotifyCategory] =
+    useState<NotificationCategory>("ANNOUNCEMENT");
+  const [notifyChannel, setNotifyChannel] =
+    useState<NotificationDeliveryChannel>("BOTH");
+  const [notifyTitle, setNotifyTitle] = useState("");
+  const [notifyMessage, setNotifyMessage] = useState("");
+  const [dispatchingNotice, setDispatchingNotice] = useState(false);
+  const [dispatchFeedback, setDispatchFeedback] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
@@ -121,9 +161,12 @@ export function AdminPanelClient({
   const fetchUsers = useCallback(async () => {
     setRefreshing(true);
     try {
-      const res = await fetch("/api/admin/users", { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok) {
+      const [usersRes, notifyRes] = await Promise.all([
+        fetch("/api/admin/users", { cache: "no-store" }),
+        fetch("/api/admin/notifications", { cache: "no-store" }),
+      ]);
+      const data = await usersRes.json();
+      if (!usersRes.ok) {
         setFeedback({
           type: "error",
           message: data.error ?? "Unable to refresh user directory.",
@@ -131,6 +174,12 @@ export function AdminPanelClient({
         return;
       }
       setOverview({ users: data.users, stats: data.stats });
+      if (notifyRes.ok) {
+        const notifyData = await notifyRes.json();
+        if (Array.isArray(notifyData.dispatches)) {
+          setDispatches(notifyData.dispatches);
+        }
+      }
     } catch {
       setFeedback({
         type: "error",
@@ -266,6 +315,81 @@ export function AdminPanelClient({
     }
   }
 
+  function handleTargetUserForNotify(user: AdminUserRecord) {
+    setAudience("SELECTED");
+    setSelectedUserIds([user.id]);
+    setDispatchFeedback(null);
+    dispatcherRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function toggleSelectedUser(userId: string) {
+    setSelectedUserIds((prev) =>
+      prev.includes(userId)
+        ? prev.filter((id) => id !== userId)
+        : [...prev, userId],
+    );
+  }
+
+  async function handleDispatchNotification(e: React.FormEvent) {
+    e.preventDefault();
+    if (dispatchingNotice) return;
+    setDispatchingNotice(true);
+    setDispatchFeedback(null);
+    try {
+      const res = await fetch("/api/admin/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          audience,
+          targetUserIds: audience === "SELECTED" ? selectedUserIds : undefined,
+          title: notifyTitle,
+          message: notifyMessage,
+          category: notifyCategory,
+          channel: notifyChannel,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDispatchFeedback({
+          ok: false,
+          message: data.error ?? "Failed to dispatch notification.",
+        });
+        return;
+      }
+
+      if (Array.isArray(data.dispatches)) {
+        setDispatches(data.dispatches);
+      }
+
+      const r = data.result as {
+        recipientCount: number;
+        inAppCount: number;
+        emailsSent: number;
+        emailsFailed: number;
+        lastEmailError: string | null;
+      };
+      setNotifyTitle("");
+      setNotifyMessage("");
+      setDispatchFeedback({
+        ok: r.emailsFailed === 0,
+        message: `Dispatched to ${r.recipientCount} user${r.recipientCount === 1 ? "" : "s"} (${r.inAppCount} in-app${
+          notifyChannel !== "IN_APP"
+            ? `, ${r.emailsSent} email sent${
+                r.emailsFailed > 0 ? `, ${r.emailsFailed} failed` : ""
+              }`
+            : ""
+        }).${r.lastEmailError ? ` Email note: ${r.lastEmailError}` : ""}`,
+      });
+    } catch {
+      setDispatchFeedback({
+        ok: false,
+        message: "Network error while dispatching notification.",
+      });
+    } finally {
+      setDispatchingNotice(false);
+    }
+  }
+
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Header */}
@@ -317,7 +441,7 @@ export function AdminPanelClient({
           {
             label: "Total Users",
             value: overview.stats.totalUsers,
-            sub: `${overview.stats.adminUsers} admin account active`,
+            sub: `${overview.stats.recentLogins24h} signed in last 24h`,
             topBar: "border-t-[#0B1411]",
             accent: "text-[#0B1411]",
           },
@@ -452,6 +576,244 @@ export function AdminPanelClient({
         )}
       </div>
 
+      {/* User Notification Dispatcher */}
+      <div
+        ref={dispatcherRef}
+        className="mt-6 rounded-2xl border border-slate-900/10 bg-white p-5 shadow-2xs"
+      >
+        <div className="flex flex-col gap-1 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <Megaphone className="h-4 w-4 text-emerald-700" />
+              <h2 className="text-sm font-bold text-[#0B1411]">
+                User Notification Dispatcher
+              </h2>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Send targeted announcements, settlement reminders, or security notices to users&apos; in-app inbox and Gmail.
+            </p>
+          </div>
+          <span className="inline-flex w-fit items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 tabular-nums">
+            <Bell className="h-3 w-3 text-emerald-700" />
+            {dispatches.length} recent dispatch{dispatches.length === 1 ? "" : "es"}
+          </span>
+        </div>
+
+        <div className="mt-5 grid gap-6 lg:grid-cols-12">
+          <form
+            onSubmit={handleDispatchNotification}
+            className="space-y-4 lg:col-span-7"
+          >
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Audience
+                </label>
+                <select
+                  value={audience}
+                  onChange={(e) =>
+                    setAudience(e.target.value as NotificationAudience)
+                  }
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-emerald-600"
+                >
+                  <option value="ALL">All Active Users ({overview.stats.totalUsers})</option>
+                  <option value="VERIFIED">OTP Verified ({overview.stats.verifiedUsers})</option>
+                  <option value="SELECTED">Specific Users ({selectedUserIds.length})</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Category
+                </label>
+                <select
+                  value={notifyCategory}
+                  onChange={(e) =>
+                    setNotifyCategory(e.target.value as NotificationCategory)
+                  }
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-emerald-600"
+                >
+                  <option value="ANNOUNCEMENT">Announcement</option>
+                  <option value="REMINDER">Payment Reminder</option>
+                  <option value="SECURITY">Security Alert</option>
+                  <option value="SYSTEM">System Notice</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  Delivery Channel
+                </label>
+                <select
+                  value={notifyChannel}
+                  onChange={(e) =>
+                    setNotifyChannel(e.target.value as NotificationDeliveryChannel)
+                  }
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-emerald-600"
+                >
+                  <option value="BOTH">In-App + Gmail Email</option>
+                  <option value="IN_APP">In-App Bell Only</option>
+                  <option value="EMAIL">Gmail Email Only</option>
+                </select>
+              </div>
+            </div>
+
+            {audience === "SELECTED" && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                <p className="text-[11px] font-semibold text-slate-700">
+                  Select Recipients ({selectedUserIds.length} selected)
+                </p>
+                <div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                  {overview.users.map((u) => {
+                    const active = selectedUserIds.includes(u.id);
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => toggleSelectedUser(u.id)}
+                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                          active
+                            ? "border-[#0B1411] bg-[#0B1411] text-white"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        {u.name} ({u.email})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="admin-dispatch-title"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Notification Title
+              </label>
+              <input
+                id="admin-dispatch-title"
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                value={notifyTitle}
+                onChange={(e) => setNotifyTitle(e.target.value)}
+                placeholder="e.g., Monthly Settlement Reminder"
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-dispatch-message"
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Message
+              </label>
+              <textarea
+                id="admin-dispatch-message"
+                rows={3}
+                required
+                minLength={4}
+                maxLength={2000}
+                value={notifyMessage}
+                onChange={(e) => setNotifyMessage(e.target.value)}
+                placeholder="Write a concise update or payment reminder for users..."
+                className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 outline-none transition focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20"
+              />
+            </div>
+
+            {dispatchFeedback && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+                  dispatchFeedback.ok
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                    : "border-rose-200 bg-rose-50 text-rose-800"
+                }`}
+              >
+                {dispatchFeedback.message}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[11px] text-slate-500">
+                Dispatched via {notifyChannel === "IN_APP" ? "In-App Bell" : gateway.activeEmailProvider === "GMAIL_SMTP" ? "In-App & Gmail SMTP" : "In-App & Email Gateway"}
+              </p>
+              <button
+                type="submit"
+                disabled={dispatchingNotice}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0B1411] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#13221D] disabled:opacity-60"
+              >
+                {dispatchingNotice ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Dispatching...
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-3.5 w-3.5" />
+                    Dispatch Notification
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+
+          {/* Recent Dispatches Feed */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 lg:col-span-5">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Recent Dispatches
+            </h3>
+            {dispatches.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-500">
+                No notifications dispatched yet. Use the composer to notify users.
+              </div>
+            ) : (
+              <div className="mt-3 max-h-72 space-y-2.5 overflow-y-auto pr-1">
+                {dispatches.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-200 bg-white p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[#0B1411] truncate">
+                        {item.title}
+                      </span>
+                      <span className="shrink-0 text-[10px] text-slate-400 tabular-nums">
+                        {formatLoginTimestamp(item.createdAt)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-600 line-clamp-2">
+                      {item.message}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                        To: {item.recipientEmail}
+                      </span>
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium">
+                        {item.category}
+                      </span>
+                      {item.emailDelivered && (
+                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700">
+                          Email Sent
+                        </span>
+                      )}
+                      {item.readAt && (
+                        <span className="rounded bg-teal-50 px-1.5 py-0.5 font-semibold text-teal-700">
+                          Read
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Feedback Banner */}
       <AnimatePresence mode="wait">
         {feedback && (
@@ -551,7 +913,7 @@ export function AdminPanelClient({
                     <th className="px-5 py-3.5">Contact</th>
                     <th className="px-5 py-3.5">Status</th>
                     <th className="px-5 py-3.5">Activity</th>
-                    <th className="px-5 py-3.5">Joined</th>
+                    <th className="px-5 py-3.5">Last Login &amp; Joined</th>
                     <th className="px-5 py-3.5 text-right">Action</th>
                   </tr>
                 </thead>
@@ -601,28 +963,45 @@ export function AdminPanelClient({
                           {user.counts.createdExpenses} expenses
                         </td>
                         <td className="px-5 py-4 text-xs text-slate-500 tabular-nums">
-                          {formatShortDate(user.createdAt)}
+                          <div className="flex items-center gap-1.5 font-semibold text-[#0B1411]">
+                            <Clock className="h-3.5 w-3.5 text-emerald-700" />
+                            {formatLoginTimestamp(user.lastLoginAt)}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">
+                            Joined {formatShortDate(user.createdAt)}
+                          </div>
                         </td>
                         <td className="px-5 py-4 text-right">
-                          {isProtected ? (
-                            <span
-                              title="Administrator account is protected"
-                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-400"
-                            >
-                              <Lock className="h-3.5 w-3.5" />
-                              Protected
-                            </span>
-                          ) : (
+                          <div className="inline-flex items-center justify-end gap-2">
                             <button
                               type="button"
-                              onClick={() => setDeleteTarget(user)}
-                              aria-label={`Remove ${user.email}`}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+                              onClick={() => handleTargetUserForNotify(user)}
+                              aria-label={`Notify ${user.email}`}
+                              className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              Remove
+                              <Bell className="h-3.5 w-3.5 text-emerald-700" />
+                              Notify
                             </button>
-                          )}
+                            {isProtected ? (
+                              <span
+                                title="Administrator account is protected"
+                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-400"
+                              >
+                                <Lock className="h-3.5 w-3.5" />
+                                Protected
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(user)}
+                                aria-label={`Remove ${user.email}`}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Remove
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -657,27 +1036,43 @@ export function AdminPanelClient({
                       <UserBadges user={user} />
                     </div>
 
-                    <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span>
-                        {user.counts.memberships} groups ·{" "}
-                        {user.counts.createdExpenses} expenses · Joined{" "}
-                        {formatShortDate(user.createdAt)}
-                      </span>
-                      {isProtected ? (
-                        <span className="inline-flex items-center gap-1 font-semibold text-slate-400">
-                          <Lock className="h-3 w-3" />
-                          Protected
-                        </span>
-                      ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                      <div className="space-y-0.5">
+                        <div>
+                          {user.counts.memberships} groups ·{" "}
+                          {user.counts.createdExpenses} expenses · Joined{" "}
+                          {formatShortDate(user.createdAt)}
+                        </div>
+                        <div className="flex items-center gap-1 font-medium text-[#0B1411]">
+                          <Clock className="h-3 w-3 text-emerald-700" />
+                          Last login: {formatLoginTimestamp(user.lastLoginAt)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setDeleteTarget(user)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700"
+                          onClick={() => handleTargetUserForNotify(user)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          Remove
+                          <Bell className="h-3 w-3 text-emerald-700" />
+                          Notify
                         </button>
-                      )}
+                        {isProtected ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-slate-400">
+                            <Lock className="h-3 w-3" />
+                            Protected
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(user)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Remove
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

@@ -64,6 +64,7 @@ function createAdminMockPrisma() {
       emailVerifiedAt: new Date("2026-01-01T00:00:00.000Z"),
       mobileVerifiedAt: null,
       isActive: true,
+      lastLoginAt: new Date(),
       createdAt: new Date("2026-01-01T00:00:00.000Z"),
       updatedAt: new Date("2026-01-02T00:00:00.000Z"),
       _count: {
@@ -82,6 +83,7 @@ function createAdminMockPrisma() {
       emailVerifiedAt: null,
       mobileVerifiedAt: null,
       isActive: true,
+      lastLoginAt: null,
       createdAt: new Date("2026-01-05T00:00:00.000Z"),
       updatedAt: new Date("2026-01-05T00:00:00.000Z"),
       _count: {
@@ -142,6 +144,12 @@ function createAdminMockPrisma() {
       updateMany: vi.fn(async (args: unknown) => {
         ops.push(`groupMember.updateMany:${JSON.stringify(args)}`);
         return { count: 1 };
+      }),
+    },
+    userNotification: {
+      deleteMany: vi.fn(async () => {
+        ops.push("userNotification.deleteMany");
+        return { count: 0 };
       }),
     },
     userSession: {
@@ -213,11 +221,14 @@ describe("admin user directory and removal", () => {
     expect(all.users).toHaveLength(2);
     expect(all.users[0]?.isAdmin).toBe(true);
     expect(all.users[1]?.isAdmin).toBe(false);
+    expect(all.users[0]?.lastLoginAt).toEqual(expect.any(String));
+    expect(all.users[1]?.lastLoginAt).toBeNull();
     expect(all.stats).toEqual({
       totalUsers: 2,
       filteredUsers: 2,
       verifiedUsers: 1,
       adminUsers: 1,
+      recentLogins24h: 1,
       totalGroups: 4,
       totalExpenses: 9,
       adminConfigured: true,
