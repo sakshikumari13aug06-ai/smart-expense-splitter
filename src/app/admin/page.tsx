@@ -2,7 +2,10 @@ import { Suspense } from "react";
 import { AdminLoginCard } from "@/components/AdminLoginCard";
 import { AdminPanelClient } from "@/components/AdminPanelClient";
 import { Navbar } from "@/components/Navbar";
-import { listUsersForAdmin } from "@/lib/admin";
+import {
+  listRecentLoginAuditsForAdmin,
+  listUsersForAdmin,
+} from "@/lib/admin";
 import { getSessionUser } from "@/lib/auth";
 import { listRecentDispatchesForAdmin } from "@/lib/notifications";
 import { getOtpGatewayDiagnostics } from "@/lib/otp-delivery";
@@ -36,11 +39,13 @@ async function AdminContent() {
     );
   }
 
-  const [overview, gatewayDiagnostics, recentDispatches] = await Promise.all([
-    listUsersForAdmin(),
-    Promise.resolve(getOtpGatewayDiagnostics()),
-    listRecentDispatchesForAdmin(15),
-  ]);
+  const [overview, gatewayDiagnostics, recentDispatches, recentAudits] =
+    await Promise.all([
+      listUsersForAdmin(),
+      Promise.resolve(getOtpGatewayDiagnostics()),
+      listRecentDispatchesForAdmin(15),
+      listRecentLoginAuditsForAdmin(25),
+    ]);
 
   return (
     <>
@@ -52,6 +57,7 @@ async function AdminContent() {
           currentAdminEmail={user.email}
           initialGateway={gatewayDiagnostics}
           initialDispatches={recentDispatches}
+          initialAudits={recentAudits}
         />
       </main>
     </>

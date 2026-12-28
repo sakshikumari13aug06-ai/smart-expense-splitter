@@ -59,7 +59,7 @@ export async function POST(request: Request) {
         });
       }
 
-      await createUserSession(user.id);
+      await createUserSession(user.id, { method: "OTP" });
 
       return NextResponse.json({
         user: toSessionUser(user),

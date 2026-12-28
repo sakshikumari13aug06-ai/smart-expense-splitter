@@ -6,12 +6,16 @@ import {
   computeEqualShares,
   computeExactShares,
   computePercentShares,
+  formatCents,
   formatCentsPlain,
   parseCurrencyToCents,
   parsePositiveCurrencyToCents,
   type LedgerAnalysis,
 } from "./accounting";
+import { withPostgresAuthSchemaSync } from "./db-compat";
 import type { GroupExportData } from "./export";
+import { dispatchAdminNotifications, notifyUsersInApp } from "./notifications";
+import { getOtpChannelAvailability } from "./otp-delivery";
 
 export class DomainError extends Error {
   status: number;
@@ -140,6 +144,7 @@ export interface GroupWorkspaceData {
     id: string;
     displayName: string;
     email: string | null;
+    upiId: string | null;
     role: string;
     isLinkedUser: boolean;
     joinedAt: string;
@@ -153,6 +158,7 @@ export interface GroupWorkspaceData {
     paidByMemberId: string;
     paidByName: string;
     createdByUserId: string;
+    receiptDataUrl: string | null;
     incurredAt: string;
     canEdit: boolean;
     shares: {
@@ -173,6 +179,17 @@ export interface GroupWorkspaceData {
     settledAt: string;
     canDelete: boolean;
   }[];
+  recurringRules: {
+    id: string;
+    description: string;
+    category: string;
+    amountCents: number;
+    paidByMemberId: string;
+    paidByName: string;
+    frequency: "WEEKLY" | "MONTHLY";
+    nextDueAt: string;
+    canDelete: boolean;
+  }[];
   analysis: LedgerAnalysis;
 }
 
@@ -180,107 +197,129 @@ export async function getGroupWorkspaceData(
   groupId: string,
   userId: string,
 ): Promise<GroupWorkspaceData> {
-  const membership = await requireGroupMembership(groupId, userId);
+  return withPostgresAuthSchemaSync(async () => {
+    const membership = await requireGroupMembership(groupId, userId);
 
-  const group = await prisma.group.findUnique({
-    where: { id: groupId },
-    include: {
-      members: {
-        orderBy: [{ role: "desc" }, { joinedAt: "asc" }],
-      },
-      expenses: {
-        orderBy: [{ incurredAt: "desc" }, { createdAt: "desc" }],
-        include: {
-          paidBy: { select: { id: true, displayName: true } },
-          shares: {
-            include: {
-              member: { select: { id: true, displayName: true } },
+    const group = await prisma.group.findUnique({
+      where: { id: groupId },
+      include: {
+        members: {
+          orderBy: [{ role: "desc" }, { joinedAt: "asc" }],
+        },
+        expenses: {
+          orderBy: [{ incurredAt: "desc" }, { createdAt: "desc" }],
+          include: {
+            paidBy: { select: { id: true, displayName: true } },
+            shares: {
+              include: {
+                member: { select: { id: true, displayName: true } },
+              },
             },
           },
         },
-      },
-      settlements: {
-        orderBy: [{ settledAt: "desc" }, { createdAt: "desc" }],
-        include: {
-          fromMember: { select: { id: true, displayName: true } },
-          toMember: { select: { id: true, displayName: true } },
+        settlements: {
+          orderBy: [{ settledAt: "desc" }, { createdAt: "desc" }],
+          include: {
+            fromMember: { select: { id: true, displayName: true } },
+            toMember: { select: { id: true, displayName: true } },
+          },
+        },
+        recurringRules: {
+          where: { isActive: true },
+          orderBy: { nextDueAt: "asc" },
         },
       },
-    },
-  });
+    });
 
-  if (!group) {
-    throw new DomainError("Group not found.", 404);
-  }
+    if (!group) {
+      throw new DomainError("Group not found.", 404);
+    }
 
-  const analysis = analyzeGroupLedger(
-    group.members,
-    group.expenses,
-    group.settlements,
-  );
+    const analysis = analyzeGroupLedger(
+      group.members,
+      group.expenses,
+      group.settlements,
+    );
 
-  const isOwner = membership.role === "OWNER";
+    const isOwner = membership.role === "OWNER";
+    const memberNameMap = new Map(
+      group.members.map((m) => [m.id, m.displayName]),
+    );
 
-  return {
-    group: {
-      id: group.id,
-      name: group.name,
-      description: group.description,
-      currency: group.currency,
-      inviteToken: group.inviteToken,
-      createdAt: group.createdAt.toISOString(),
-    },
-    currentMember: {
-      id: membership.id,
-      displayName: membership.displayName,
-      role: membership.role,
-    },
-    members: group.members.map((m) => ({
-      id: m.id,
-      displayName: m.displayName,
-      email: m.email,
-      role: m.role,
-      isLinkedUser: m.userId !== null,
-      joinedAt: m.joinedAt.toISOString(),
-    })),
-    expenses: group.expenses.map((e) => ({
-      id: e.id,
-      description: e.description,
-      category: e.category,
-      amountCents: e.amountCents,
-      splitType: e.splitType,
-      paidByMemberId: e.paidByMemberId,
-      paidByName: e.paidBy.displayName,
-      createdByUserId: e.createdByUserId,
-      incurredAt: e.incurredAt.toISOString(),
-      canEdit:
-        isOwner ||
-        e.createdByUserId === userId ||
-        e.paidByMemberId === membership.id,
-      shares: e.shares.map((s) => ({
-        memberId: s.memberId,
-        memberName: s.member.displayName,
-        owedCents: s.owedCents,
-        basisPoints: s.basisPoints,
+    return {
+      group: {
+        id: group.id,
+        name: group.name,
+        description: group.description,
+        currency: group.currency,
+        inviteToken: group.inviteToken,
+        createdAt: group.createdAt.toISOString(),
+      },
+      currentMember: {
+        id: membership.id,
+        displayName: membership.displayName,
+        role: membership.role,
+      },
+      members: group.members.map((m) => ({
+        id: m.id,
+        displayName: m.displayName,
+        email: m.email,
+        upiId: m.upiId ?? null,
+        role: m.role,
+        isLinkedUser: m.userId !== null,
+        joinedAt: m.joinedAt.toISOString(),
       })),
-    })),
-    settlements: group.settlements.map((s) => ({
-      id: s.id,
-      fromMemberId: s.fromMemberId,
-      fromName: s.fromMember.displayName,
-      toMemberId: s.toMemberId,
-      toName: s.toMember.displayName,
-      amountCents: s.amountCents,
-      note: s.note,
-      settledAt: s.settledAt.toISOString(),
-      canDelete:
-        isOwner ||
-        s.createdByUserId === userId ||
-        s.fromMemberId === membership.id ||
-        s.toMemberId === membership.id,
-    })),
-    analysis,
-  };
+      expenses: group.expenses.map((e) => ({
+        id: e.id,
+        description: e.description,
+        category: e.category,
+        amountCents: e.amountCents,
+        splitType: e.splitType,
+        paidByMemberId: e.paidByMemberId,
+        paidByName: e.paidBy.displayName,
+        createdByUserId: e.createdByUserId,
+        receiptDataUrl: e.receiptDataUrl ?? null,
+        incurredAt: e.incurredAt.toISOString(),
+        canEdit:
+          isOwner ||
+          e.createdByUserId === userId ||
+          e.paidByMemberId === membership.id,
+        shares: e.shares.map((s) => ({
+          memberId: s.memberId,
+          memberName: s.member.displayName,
+          owedCents: s.owedCents,
+          basisPoints: s.basisPoints,
+        })),
+      })),
+      settlements: group.settlements.map((s) => ({
+        id: s.id,
+        fromMemberId: s.fromMemberId,
+        fromName: s.fromMember.displayName,
+        toMemberId: s.toMemberId,
+        toName: s.toMember.displayName,
+        amountCents: s.amountCents,
+        note: s.note,
+        settledAt: s.settledAt.toISOString(),
+        canDelete:
+          isOwner ||
+          s.createdByUserId === userId ||
+          s.fromMemberId === membership.id ||
+          s.toMemberId === membership.id,
+      })),
+      recurringRules: group.recurringRules.map((r) => ({
+        id: r.id,
+        description: r.description,
+        category: r.category,
+        amountCents: r.amountCents,
+        paidByMemberId: r.paidByMemberId,
+        paidByName: memberNameMap.get(r.paidByMemberId) ?? "Member",
+        frequency: r.frequency === "WEEKLY" ? "WEEKLY" : "MONTHLY",
+        nextDueAt: r.nextDueAt.toISOString(),
+        canDelete: isOwner || r.createdByUserId === userId,
+      })),
+      analysis,
+    };
+  });
 }
 
 export async function createGroupForUser(
@@ -381,7 +420,7 @@ export async function deleteGroup(groupId: string, userId: string) {
 export async function addMemberToGroup(
   groupId: string,
   userId: string,
-  input: { displayName: string; email?: string },
+  input: { displayName: string; email?: string; upiId?: string | null },
 ) {
   await requireGroupMembership(groupId, userId);
   const cleanEmail = input.email?.trim().toLowerCase() || null;
@@ -398,7 +437,7 @@ export async function addMemberToGroup(
   const matchedUser = cleanEmail
     ? await prisma.user.findUnique({
         where: { email: cleanEmail },
-        select: { id: true },
+        select: { id: true, upiId: true },
       })
     : null;
 
@@ -417,9 +456,49 @@ export async function addMemberToGroup(
       userId: matchedUser?.id ?? null,
       displayName: input.displayName,
       email: cleanEmail,
+      upiId: input.upiId ?? matchedUser?.upiId ?? null,
       role: "MEMBER",
     },
   });
+}
+
+export async function updateMemberUpiInGroup(
+  groupId: string,
+  memberId: string,
+  userId: string,
+  upiId: string | null,
+) {
+  const actor = await requireGroupMembership(groupId, userId);
+  if (actor.role !== "OWNER" && actor.id !== memberId) {
+    throw new DomainError(
+      "You can only update your own UPI ID unless you are the group owner.",
+      403,
+    );
+  }
+
+  const target = await prisma.groupMember.findFirst({
+    where: { id: memberId, groupId },
+    select: { id: true, userId: true },
+  });
+  if (!target) {
+    throw new DomainError("Member not found in this group.", 404);
+  }
+
+  const updated = await prisma.groupMember.update({
+    where: { id: memberId },
+    data: { upiId },
+  });
+
+  if (target.userId === userId) {
+    await prisma.user
+      .update({
+        where: { id: userId },
+        data: { upiId },
+      })
+      .catch(() => undefined);
+  }
+
+  return updated;
 }
 
 export async function removeMemberFromGroup(
@@ -549,6 +628,20 @@ export async function joinGroupByInvite(
     });
   }
 
+  const ownerUserIds = group.members
+    .filter((m) => m.role === "OWNER" && m.userId && m.userId !== user.id)
+    .map((m) => m.userId as string);
+  if (ownerUserIds.length > 0) {
+    await notifyUsersInApp(
+      ownerUserIds.map((ownerId) => ({
+        userId: ownerId,
+        title: `New member joined ${group.name}`,
+        message: `${user.name} (${cleanEmail}) joined your group via invite link.`,
+        category: "SYSTEM",
+      })),
+    );
+  }
+
   return { groupId: group.id, alreadyMember: false };
 }
 
@@ -559,6 +652,7 @@ interface ParsedExpenseInput {
   paidByMemberId: string;
   splitType: "EQUAL" | "EXACT" | "PERCENT";
   incurredAt?: string;
+  receiptDataUrl?: string | null;
   participantIds?: string[];
   exactShares?: { memberId: string; amount: string }[];
   percentShares?: { memberId: string; percent: number }[];
@@ -645,10 +739,10 @@ export async function createExpenseInGroup(
   userId: string,
   input: ParsedExpenseInput,
 ) {
-  await requireGroupMembership(groupId, userId);
+  const actor = await requireGroupMembership(groupId, userId);
   const members = await prisma.groupMember.findMany({
     where: { groupId },
-    select: { id: true },
+    select: { id: true, userId: true, displayName: true },
   });
   const validMemberIds = new Set(members.map((m) => m.id));
   const { amountCents, shares } = buildValidatedShares(validMemberIds, input);
@@ -658,7 +752,7 @@ export async function createExpenseInGroup(
     throw new DomainError("Invalid expense date.", 400);
   }
 
-  return prisma.$transaction(async (tx) => {
+  const created = await prisma.$transaction(async (tx) => {
     const expense = await tx.expense.create({
       data: {
         groupId,
@@ -668,6 +762,7 @@ export async function createExpenseInGroup(
         category: input.category,
         amountCents,
         splitType: input.splitType,
+        receiptDataUrl: input.receiptDataUrl ?? null,
         incurredAt: incurredDate,
         shares: {
           create: shares.map((s) => ({
@@ -687,6 +782,28 @@ export async function createExpenseInGroup(
 
     return expense;
   });
+
+  const payer = members.find((m) => m.id === input.paidByMemberId);
+  const memberById = new Map(members.map((m) => [m.id, m]));
+  const notifyEntries = shares
+    .filter((s) => s.owedCents > 0)
+    .map((s) => ({ share: s, member: memberById.get(s.memberId) }))
+    .filter(
+      (item): item is { share: (typeof shares)[number]; member: (typeof members)[number] } =>
+        Boolean(item.member?.userId && item.member.userId !== userId),
+    )
+    .map(({ share, member }) => ({
+      userId: member.userId as string,
+      title: `New expense in ${actor.group.name}: ${input.description}`,
+      message: `${payer?.displayName ?? actor.displayName} paid ${formatCents(amountCents, actor.group.currency)}. Your share is ${formatCents(share.owedCents, actor.group.currency)}.`,
+      category: "SETTLEMENT" as const,
+    }));
+
+  if (notifyEntries.length > 0) {
+    await notifyUsersInApp(notifyEntries);
+  }
+
+  return created;
 }
 
 export async function updateExpenseInGroup(
@@ -735,6 +852,9 @@ export async function updateExpenseInGroup(
         category: input.category,
         amountCents,
         splitType: input.splitType,
+        ...(input.receiptDataUrl !== undefined
+          ? { receiptDataUrl: input.receiptDataUrl }
+          : {}),
         incurredAt: incurredDate,
         shares: {
           create: shares.map((s) => ({
@@ -794,14 +914,14 @@ export async function createSettlementInGroup(
     settledAt?: string;
   },
 ) {
-  await requireGroupMembership(groupId, userId);
+  const actor = await requireGroupMembership(groupId, userId);
   if (input.fromMemberId === input.toMemberId) {
     throw new DomainError("Sender and recipient must be different members.", 400);
   }
 
   const members = await prisma.groupMember.findMany({
     where: { groupId, id: { in: [input.fromMemberId, input.toMemberId] } },
-    select: { id: true },
+    select: { id: true, userId: true, displayName: true },
   });
   if (members.length !== 2) {
     throw new DomainError("Both members must belong to this group.", 400);
@@ -819,8 +939,8 @@ export async function createSettlementInGroup(
     throw new DomainError("Invalid settlement date.", 400);
   }
 
-  return prisma.$transaction(async (tx) => {
-    const settlement = await tx.settlement.create({
+  const settlement = await prisma.$transaction(async (tx) => {
+    const created = await tx.settlement.create({
       data: {
         groupId,
         fromMemberId: input.fromMemberId,
@@ -835,8 +955,96 @@ export async function createSettlementInGroup(
       where: { id: groupId },
       data: { updatedAt: new Date() },
     });
-    return settlement;
+    return created;
   });
+
+  const fromM = members.find((m) => m.id === input.fromMemberId);
+  const toM = members.find((m) => m.id === input.toMemberId);
+  const recipients = [fromM, toM].filter(
+    (m): m is (typeof members)[number] => Boolean(m?.userId && m.userId !== userId),
+  );
+  if (recipients.length > 0) {
+    await notifyUsersInApp(
+      recipients.map((rec) => ({
+        userId: rec.userId as string,
+        title: `Settlement recorded in ${actor.group.name}`,
+        message: `${fromM?.displayName ?? "Member"} paid ${toM?.displayName ?? "Member"} ${formatCents(amountCents, actor.group.currency)}${input.note ? ` (${input.note})` : ""}.`,
+        category: "SETTLEMENT",
+      })),
+    );
+  }
+
+  return settlement;
+}
+
+export async function remindDebtorsInGroup(
+  groupId: string,
+  actorUser: { id: string; email: string; name: string },
+): Promise<{
+  notifiedCount: number;
+  unlinkedDebtorsCount: number;
+  emailsSent: number;
+  emailsFailed: number;
+}> {
+  const actorMembership = await requireGroupMembership(groupId, actorUser.id);
+  const group = await prisma.group.findUnique({
+    where: { id: groupId },
+    include: {
+      members: { select: { id: true, userId: true, displayName: true } },
+      expenses: { include: { shares: true } },
+      settlements: true,
+    },
+  });
+  if (!group) {
+    throw new DomainError("Group not found.", 404);
+  }
+
+  const analysis = analyzeGroupLedger(group.members, group.expenses, group.settlements);
+  const memberById = new Map(group.members.map((m) => [m.id, m]));
+
+  const debtorUserIds: string[] = [];
+  let unlinkedDebtorsCount = 0;
+
+  for (const bal of analysis.memberBalances) {
+    if (bal.netCents >= 0) continue;
+    const member = memberById.get(bal.memberId);
+    if (!member) continue;
+    if (!member.userId) {
+      unlinkedDebtorsCount += 1;
+      continue;
+    }
+    if (member.userId !== actorUser.id) {
+      debtorUserIds.push(member.userId);
+    }
+  }
+
+  if (debtorUserIds.length === 0) {
+    if (unlinkedDebtorsCount > 0) {
+      throw new DomainError(
+        `${unlinkedDebtorsCount} pending member(s) have not joined with an account yet. Share the group invite link first.`,
+        400,
+      );
+    }
+    throw new DomainError("All linked group members are already settled up!", 400);
+  }
+
+  const { emailConfigured } = getOtpChannelAvailability();
+  const res = await dispatchAdminNotifications({
+    audience: "SELECTED",
+    targetUserIds: debtorUserIds,
+    title: `Settlement reminder for ${group.name}`,
+    message: `${actorMembership.displayName} sent a settlement reminder in "${group.name}". Total pending group balance: ${formatCents(analysis.totalOutstandingCents, group.currency)}.`,
+    category: "REMINDER",
+    channel: emailConfigured ? "BOTH" : "IN_APP",
+    actorEmail: actorUser.email,
+  });
+
+  return {
+    notifiedCount: res.inAppCount,
+    unlinkedDebtorsCount,
+    emailsSent: res.emailsSent,
+    emailsFailed: res.emailsFailed,
+  };
 }
 
 export async function deleteSettlementFromGroup(

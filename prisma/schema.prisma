@@ -16,6 +16,7 @@ model User {
   emailVerifiedAt     DateTime?
   mobileVerifiedAt    DateTime?
   isActive            Boolean              @default(true)
+  upiId               String?
   lastLoginAt         DateTime?
   memberships         GroupMember[]
   createdGroups       Group[]              @relation("GroupCreator")
@@ -25,6 +26,7 @@ model User {
   passwordResetTokens PasswordResetToken[]
   otpChallenges       OtpChallenge[]
   notifications       UserNotification[]
+  loginAuditEvents    LoginAuditEvent[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 }
@@ -37,10 +39,11 @@ model Group {
   inviteToken String        @unique
   createdById String
   createdBy   User          @relation("GroupCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  members     GroupMember[]
-  expenses    Expense[]
-  settlements Settlement[]
-  createdAt   DateTime      @default(now())
+  members        GroupMember[]
+  expenses       Expense[]
+  settlements    Settlement[]
+  recurringRules RecurringExpenseRule[]
+  createdAt      DateTime               @default(now())
   updatedAt   DateTime      @updatedAt
 
   @@index([createdById])
@@ -52,6 +55,7 @@ model GroupMember {
   userId              String?
   displayName         String
   email               String?
+  upiId               String?
   role                String         @default("MEMBER") // OWNER | MEMBER
   joinedAt            DateTime       @default(now())
   group               Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
@@ -74,6 +78,7 @@ model Expense {
   category        String         @default("OTHER") // FOOD | GROCERIES | LODGING | TRANSPORT | UTILITIES | ENTERTAINMENT | OTHER
   amountCents     Int
   splitType       String         @default("EQUAL") // EQUAL | EXACT | PERCENT
+  receiptDataUrl  String?
   incurredAt      DateTime       @default(now())
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
@@ -182,4 +187,35 @@ model UserNotification {
 
   @@index([userId, createdAt])
   @@index([userId, readAt])
+}
+
+model LoginAuditEvent {
+  id        String   @id @default(cuid())
+  userId    String
+  method    String   // PASSWORD | OTP | DEMO | REGISTER
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}
+
+model RecurringExpenseRule {
+  id              String   @id @default(cuid())
+  groupId         String
+  paidByMemberId  String
+  createdByUserId String
+  description     String
+  category        String   @default("UTILITIES")
+  amountCents     Int
+  frequency       String   @default("MONTHLY") // WEEKLY | MONTHLY
+  nextDueAt       DateTime
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  group           Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, nextDueAt])
 }

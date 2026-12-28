@@ -49,6 +49,17 @@ export interface DeleteUserResult {
   deletedGroupsCount: number;
 }
 
+export interface LoginAuditRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  userEmail: string;
+  method: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+}
+
 /**
  * Ensures the active session belongs to a configured administrator email.
  */
@@ -308,6 +319,7 @@ export async function deleteUserByAdmin(
         targetUser.email,
         ...(targetUser.mobileNumber ? [targetUser.mobileNumber] : []),
       ];
+      await tx.loginAuditEvent.deleteMany({ where: { userId: cleanTargetId } });
       await tx.userNotification.deleteMany({ where: { userId: cleanTargetId } });
       await tx.userSession.deleteMany({ where: { userId: cleanTargetId } });
       await tx.passwordResetToken.deleteMany({
@@ -328,5 +340,87 @@ export async function deleteUserByAdmin(
         deletedGroupsCount: ownedGroupIds.length,
       };
     });
+  });
+}
+
+export async function setUserActiveStatusByAdmin(
+  targetUserId: string,
+  isActive: boolean,
+  actorUser: Pick<SessionUser, "id" | "email">,
+  db: PrismaClient = prisma,
+): Promise<{ id: string; email: string; name: string; isActive: boolean }> {
+  const cleanTargetId = targetUserId.trim();
+  if (!cleanTargetId) {
+    throw new DomainError("User ID is required.", 400);
+  }
+  if (cleanTargetId === actorUser.id && !isActive) {
+    throw new DomainError(
+      "You cannot suspend your own currently signed-in administrator account.",
+      400,
+    );
+  }
+
+  return withPostgresAuthSchemaSync(async () => {
+    const targetUser = await db.user.findUnique({
+      where: { id: cleanTargetId },
+      select: { id: true, email: true, name: true },
+    });
+    if (!targetUser) {
+      throw new DomainError("User account not found.", 404);
+    }
+    if (isAdminEmail(targetUser.email) && !isActive) {
+      throw new DomainError(
+        "Protected administrator accounts cannot be suspended.",
+        400,
+      );
+    }
+
+    const updated = await db.$transaction(async (tx) => {
+      const user = await tx.user.update({
+        where: { id: cleanTargetId },
+        data: { isActive },
+        select: { id: true, email: true, name: true, isActive: true },
+      });
+      if (!isActive) {
+        await tx.userSession.deleteMany({ where: { userId: cleanTargetId } });
+      }
+      return user;
+    });
+
+    return updated;
+  });
+}
+
+export async function listRecentLoginAuditsForAdmin(
+  limit = 25,
+  db: PrismaClient = prisma,
+): Promise<LoginAuditRecord[]> {
+  return withPostgresAuthSchemaSync(async () => {
+    const rows = await db.loginAuditEvent.findMany({
+      orderBy: { createdAt: "desc" },
+      take: limit,
+      select: {
+        id: true,
+        userId: true,
+        method: true,
+        ipAddress: true,
+        userAgent: true,
+        createdAt: true,
+        user: {
+          select: { name: true, email: true },
+        },
+      },
+    });
+
+    return rows.map((row) => ({
+      id: row.id,
+      userId: row.userId,
+      userName: row.user.name,
+      userEmail: row.user.email,
+      method: row.method,
+      ipAddress: row.ipAddress,
+      userAgent: row.userAgent,
+      createdAt: row.createdAt.toISOString(),
+    }));
   });
 }

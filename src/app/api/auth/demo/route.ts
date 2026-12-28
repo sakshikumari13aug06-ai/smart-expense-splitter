@@ -10,7 +10,7 @@ export async function POST() {
     return await withPostgresAuthSchemaSync(async () => {
       const alex = await ensureDemoData(prisma);
       const sessionUser = toSessionUser(alex);
-      await createUserSession(alex.id);
+      await createUserSession(alex.id, { method: "DEMO" });
 
       return NextResponse.json({ user: sessionUser });
     });

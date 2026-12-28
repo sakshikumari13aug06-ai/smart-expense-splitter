@@ -83,7 +83,7 @@ export async function POST(request: Request) {
       }
 
       const sessionUser = toSessionUser(user);
-      await createUserSession(user.id);
+      await createUserSession(user.id, { method: "PASSWORD" });
 
       return NextResponse.json({ user: sessionUser });
     });

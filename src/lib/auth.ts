@@ -64,10 +64,24 @@ async function shouldUseSecureCookie(): Promise<boolean> {
   return process.env.NODE_ENV === "production" && !isLocalOrLan;
 }
 
-export async function createUserSession(userId: string): Promise<void> {
+export type LoginMethod = "PASSWORD" | "OTP" | "DEMO" | "REGISTER";
+
+export async function createUserSession(
+  userId: string,
+  meta?: { method?: LoginMethod },
+): Promise<void> {
   const rawToken = crypto.randomBytes(32).toString("base64url");
   const tokenHash = hashSessionToken(rawToken);
   const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
+
+  const reqHeaders = await headers();
+  const forwardedFor = reqHeaders.get("x-forwarded-for");
+  const ipAddress =
+    (forwardedFor ? forwardedFor.split(",")[0]?.trim() : null) ||
+    reqHeaders.get("x-real-ip")?.trim() ||
+    null;
+  const userAgent = reqHeaders.get("user-agent")?.trim().slice(0, 220) || null;
+  const method = meta?.method ?? "PASSWORD";
 
   const loggedInAt = new Date();
   await withPostgresAuthSchemaSync(() =>
@@ -82,6 +96,15 @@ export async function createUserSession(userId: string): Promise<void> {
       prisma.user.update({
         where: { id: userId },
         data: { lastLoginAt: loggedInAt },
+      }),
+      prisma.loginAuditEvent.create({
+        data: {
+          userId,
+          method,
+          ipAddress,
+          userAgent,
+          createdAt: loggedInAt,
+        },
       }),
     ]),
   );
@@ -125,13 +148,13 @@ export async function getSessionUser(): Promise<SessionUser | null> {
         id: true,
         expiresAt: true,
         user: {
-          select: { id: true, email: true, name: true },
+          select: { id: true, email: true, name: true, isActive: true },
         },
       },
     }),
   );
 
-  if (!session) return null;
+  if (!session || !session.user.isActive) return null;
 
   if (session.expiresAt <= new Date()) {
     await prisma.userSession

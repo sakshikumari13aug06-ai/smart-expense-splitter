@@ -8,6 +8,7 @@ import {
   deleteUserByAdmin,
   ensureConfiguredAdminAccount,
   listUsersForAdmin,
+  setUserActiveStatusByAdmin,
 } from "../admin";
 import { DomainError } from "../groups";
 
@@ -144,6 +145,12 @@ function createAdminMockPrisma() {
       updateMany: vi.fn(async (args: unknown) => {
         ops.push(`groupMember.updateMany:${JSON.stringify(args)}`);
         return { count: 1 };
+      }),
+    },
+    loginAuditEvent: {
+      deleteMany: vi.fn(async () => {
+        ops.push("loginAuditEvent.deleteMany");
+        return { count: 0 };
       }),
     },
     userNotification: {
@@ -350,5 +357,52 @@ describe("admin user directory and removal", () => {
       ensureConfiguredAdminAccount("admin@example.com", mockDb),
     ).resolves.toBe(false);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("suspends and reactivates non-admin users while revoking active sessions on suspension", async () => {
+    process.env.ADMIN_EMAIL = "admin@example.com";
+    const sessionDeleteMany = vi.fn(async () => ({ count: 2 }));
+    const userUpdate = vi.fn(async ({ data }: { data: { isActive: boolean } }) => ({
+      id: "u_member",
+      email: "rohan@example.com",
+      name: "Rohan Verma",
+      isActive: data.isActive,
+    }));
+    const tx = {
+      user: { update: userUpdate },
+      userSession: { deleteMany: sessionDeleteMany },
+    };
+    const mockDb = {
+      user: {
+        findUnique: vi.fn(async () => ({
+          id: "u_member",
+          email: "rohan@example.com",
+          name: "Rohan Verma",
+        })),
+      },
+      $transaction: vi.fn(async (cb: (clientTx: typeof tx) => Promise<unknown>) =>
+        cb(tx),
+      ),
+    } as unknown as PrismaClient;
+
+    const suspended = await setUserActiveStatusByAdmin(
+      "u_member",
+      false,
+      { id: "u_admin", email: "admin@example.com" },
+      mockDb,
+    );
+    expect(suspended.isActive).toBe(false);
+    expect(sessionDeleteMany).toHaveBeenCalledWith({
+      where: { userId: "u_member" },
+    });
+
+    await expect(
+      setUserActiveStatusByAdmin(
+        "u_admin",
+        false,
+        { id: "u_admin", email: "admin@example.com" },
+        mockDb,
+      ),
+    ).rejects.toThrow("cannot suspend your own");
   });
 });

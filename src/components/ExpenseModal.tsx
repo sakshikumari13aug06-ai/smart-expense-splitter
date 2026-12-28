@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
-import { Calculator, Loader2, X } from "lucide-react";
+import { Calculator, ImagePlus, Loader2, Percent, ReceiptText, Trash2, X } from "lucide-react";
 import {
   computeEqualShares,
   computeExactShares,
@@ -65,6 +65,14 @@ export function ExpenseModal({
     (editingExpense?.splitType as SplitType) ?? initialSplitType ?? "EQUAL",
   );
   const [showCalculator, setShowCalculator] = useState(false);
+  const [receiptDataUrl, setReceiptDataUrl] = useState<string | null>(
+    editingExpense?.receiptDataUrl ?? null,
+  );
+  const [processingReceipt, setProcessingReceipt] = useState(false);
+  const [showTaxHelper, setShowTaxHelper] = useState(false);
+  const [subtotalInput, setSubtotalInput] = useState("");
+  const [taxPercentInput, setTaxPercentInput] = useState("5");
+  const [tipInput, setTipInput] = useState("0");
 
   const [participantIds, setParticipantIds] = useState<string[]>(() => {
     if (editingExpense && editingExpense.shares.length > 0) {
@@ -384,6 +392,65 @@ export function ExpenseModal({
     setPercentValues(next);
   }
 
+  function applyTaxAndTipTotal() {
+    const base = Number.parseFloat(subtotalInput) || 0;
+    const taxPct = Number.parseFloat(taxPercentInput) || 0;
+    const tip = Number.parseFloat(tipInput) || 0;
+    if (base <= 0) return;
+    const computed = base * (1 + taxPct / 100) + tip;
+    setAmount(computed.toFixed(2));
+    setShowTaxHelper(false);
+  }
+
+  async function handleReceiptUpload(file: File | undefined) {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+      setError("Please choose a PNG, JPEG, or WebP receipt image.");
+      return;
+    }
+    setError(null);
+    setProcessingReceipt(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(new Error("Could not read receipt file."));
+        reader.readAsDataURL(file);
+      });
+
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new window.Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Unsupported image format."));
+        el.src = dataUrl;
+      });
+
+      const maxDim = 900;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        setReceiptDataUrl(dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      const compressed = canvas.toDataURL("image/jpeg", 0.72);
+      if (compressed.length > 520_000) {
+        setError("Receipt image is still too large after compression. Choose a smaller photo.");
+        return;
+      }
+      setReceiptDataUrl(compressed);
+    } catch (err) {
+      setError((err as Error).message || "Failed to process receipt image.");
+    } finally {
+      setProcessingReceipt(false);
+    }
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -401,6 +468,7 @@ export function ExpenseModal({
         paidByMemberId,
         splitType,
         incurredAt: new Date(`${incurredAt}T12:00:00Z`).toISOString(),
+        receiptDataUrl,
         participantIds: splitType === "EQUAL" ? participantIds : undefined,
         exactShares:
           splitType === "EXACT"
@@ -573,6 +641,111 @@ export function ExpenseModal({
                   {cat.label}
                 </button>
               ))}
+            </div>
+          </div>
+
+          {/* Subtotal + GST/Tax Helper & Receipt Photo Attachment */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <Percent className="h-3.5 w-3.5 text-emerald-700" />
+                  GST / Tax &amp; Tip Helper
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowTaxHelper((prev) => !prev)}
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                >
+                  {showTaxHelper ? "Hide" : "Calculate total"}
+                </button>
+              </div>
+              {showTaxHelper && (
+                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={subtotalInput}
+                    onChange={(e) => setSubtotalInput(e.target.value)}
+                    placeholder="Subtotal"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-emerald-600"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value={taxPercentInput}
+                    onChange={(e) => setTaxPercentInput(e.target.value)}
+                    placeholder="Tax %"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-emerald-600"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={tipInput}
+                    onChange={(e) => setTipInput(e.target.value)}
+                    placeholder="Tip"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-emerald-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={applyTaxAndTipTotal}
+                    className="col-span-3 rounded-lg bg-[#0B1411] py-1.5 text-[11px] font-semibold text-white hover:bg-[#13221D]"
+                  >
+                    Apply Computed Bill Total
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                  <ReceiptText className="h-3.5 w-3.5 text-emerald-700" />
+                  Bill Receipt Photo
+                </span>
+                {receiptDataUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setReceiptDataUrl(null)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Remove
+                  </button>
+                )}
+              </div>
+
+              {receiptDataUrl ? (
+                <div className="mt-2 flex items-center gap-2.5">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={receiptDataUrl}
+                    alt="Receipt preview"
+                    className="h-10 w-10 rounded-lg border border-slate-200 object-cover"
+                  />
+                  <span className="text-[11px] font-medium text-emerald-700">
+                    Receipt compressed &amp; attached
+                  </span>
+                </div>
+              ) : (
+                <label className="mt-2 flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-emerald-500 hover:text-[#0B1411]">
+                  {processingReceipt ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ImagePlus className="h-3.5 w-3.5 text-emerald-700" />
+                  )}
+                  <span>{processingReceipt ? "Compressing..." : "Attach Receipt Image"}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(e) => handleReceiptUpload(e.target.files?.[0])}
+                  />
+                </label>
+              )}
             </div>
           </div>
 

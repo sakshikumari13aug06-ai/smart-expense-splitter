@@ -100,7 +100,7 @@ export async function POST(request: Request) {
         throw createErr;
       }
 
-      await createUserSession(user.id);
+      await createUserSession(user.id, { method: "REGISTER" });
 
       return NextResponse.json({ user: toSessionUser(user) }, { status: 201 });
     });

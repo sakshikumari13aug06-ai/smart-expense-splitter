@@ -329,3 +329,35 @@ export async function listRecentDispatchesForAdmin(
     }));
   });
 }
+
+export async function notifyUsersInApp(
+  entries: Array<{
+    userId: string;
+    title: string;
+    message: string;
+    category: NotificationCategory;
+    dispatchedByEmail?: string | null;
+  }>,
+  db: PrismaClient = prisma,
+): Promise<number> {
+  if (entries.length === 0) return 0;
+  try {
+    await withPostgresAuthSchemaSync(() =>
+      db.userNotification.createMany({
+        data: entries.map((entry) => ({
+          userId: entry.userId,
+          title: entry.title.trim().slice(0, 120),
+          message: entry.message.trim().slice(0, 2000),
+          category: entry.category,
+          channel: "IN_APP",
+          dispatchedByEmail: entry.dispatchedByEmail ?? null,
+          emailDelivered: false,
+        })),
+      }),
+    );
+    return entries.length;
+  } catch {
+    // Non-blocking: domain actions like adding expenses never fail if notification write fails
+    return 0;
+  }
+}

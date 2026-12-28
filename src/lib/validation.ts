@@ -1,9 +1,41 @@
 import { z } from "zod";
 import { EXPENSE_CATEGORIES, SUPPORTED_CURRENCIES } from "./accounting";
 import { normalizeMobileNumber } from "./auth-helpers";
+import { normalizeUpiId } from "./upi";
 
 const currencyCodes = Object.keys(SUPPORTED_CURRENCIES) as [string, ...string[]];
 const categoryKeys = Object.keys(EXPENSE_CATEGORIES) as [string, ...string[]];
+
+const optionalUpiFieldSchema = z
+  .string()
+  .trim()
+  .optional()
+  .nullable()
+  .or(z.literal(""))
+  .transform((val, ctx) => {
+    try {
+      return normalizeUpiId(val);
+    } catch (err) {
+      ctx.addIssue({
+        code: "custom",
+        message: (err as Error).message,
+      });
+      return z.NEVER;
+    }
+  });
+
+const optionalReceiptDataUrlSchema = z
+  .string()
+  .trim()
+  .max(550_000, "Receipt image is too large (max ~400KB after compression).")
+  .refine(
+    (val) => /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(val),
+    "Receipt attachment must be a valid PNG, JPEG, or WebP image.",
+  )
+  .optional()
+  .nullable()
+  .or(z.literal(""))
+  .transform((val) => (val && val.length > 0 ? val : null));
 
 const optionalMobileFieldSchema = z
   .string()
@@ -170,6 +202,11 @@ export const addMemberSchema = z.object({
     .email("Enter a valid email")
     .optional()
     .or(z.literal("")),
+  upiId: optionalUpiFieldSchema,
+});
+
+export const updateMemberUpiSchema = z.object({
+  upiId: optionalUpiFieldSchema,
 });
 
 export const expenseInputSchema = z.object({
@@ -179,6 +216,7 @@ export const expenseInputSchema = z.object({
   paidByMemberId: z.string().min(1, "Payer is required"),
   splitType: z.enum(["EQUAL", "EXACT", "PERCENT"]),
   incurredAt: z.string().optional(),
+  receiptDataUrl: optionalReceiptDataUrlSchema,
   participantIds: z.array(z.string().min(1)).optional(),
   exactShares: z
     .array(
@@ -196,6 +234,19 @@ export const expenseInputSchema = z.object({
       }),
     )
     .optional(),
+});
+
+export const recurringRuleInputSchema = z.object({
+  description: z.string().trim().min(2, "Description is required").max(140),
+  category: z.enum(categoryKeys).default("UTILITIES"),
+  amount: z.string().trim().min(1, "Amount is required"),
+  paidByMemberId: z.string().min(1, "Payer is required"),
+  frequency: z.enum(["WEEKLY", "MONTHLY"]).default("MONTHLY"),
+  nextDueAt: z.string().optional(),
+});
+
+export const adminUserStatusSchema = z.object({
+  isActive: z.boolean(),
 });
 
 export const settlementInputSchema = z.object({

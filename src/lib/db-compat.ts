@@ -23,7 +23,10 @@ async function runIdempotentPostgresAuthDdl(): Promise<void> {
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "emailVerifiedAt" TIMESTAMP(3)`,
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mobileVerifiedAt" TIMESTAMP(3)`,
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "isActive" BOOLEAN NOT NULL DEFAULT true`,
+    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "upiId" TEXT`,
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "lastLoginAt" TIMESTAMP(3)`,
+    `ALTER TABLE "GroupMember" ADD COLUMN IF NOT EXISTS "upiId" TEXT`,
+    `ALTER TABLE "Expense" ADD COLUMN IF NOT EXISTS "receiptDataUrl" TEXT`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "User_mobileNumber_key" ON "User"("mobileNumber")`,
     `CREATE TABLE IF NOT EXISTS "UserSession" (
       "id" TEXT NOT NULL,
@@ -93,6 +96,35 @@ async function runIdempotentPostgresAuthDdl(): Promise<void> {
     )`,
     `CREATE INDEX IF NOT EXISTS "UserNotification_userId_createdAt_idx" ON "UserNotification"("userId", "createdAt")`,
     `CREATE INDEX IF NOT EXISTS "UserNotification_userId_readAt_idx" ON "UserNotification"("userId", "readAt")`,
+    `CREATE TABLE IF NOT EXISTS "LoginAuditEvent" (
+      "id" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "method" TEXT NOT NULL,
+      "ipAddress" TEXT,
+      "userAgent" TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "LoginAuditEvent_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "LoginAuditEvent_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS "LoginAuditEvent_userId_createdAt_idx" ON "LoginAuditEvent"("userId", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "LoginAuditEvent_createdAt_idx" ON "LoginAuditEvent"("createdAt")`,
+    `CREATE TABLE IF NOT EXISTS "RecurringExpenseRule" (
+      "id" TEXT NOT NULL,
+      "groupId" TEXT NOT NULL,
+      "paidByMemberId" TEXT NOT NULL,
+      "createdByUserId" TEXT NOT NULL,
+      "description" TEXT NOT NULL,
+      "category" TEXT NOT NULL DEFAULT 'UTILITIES',
+      "amountCents" INTEGER NOT NULL,
+      "frequency" TEXT NOT NULL DEFAULT 'MONTHLY',
+      "nextDueAt" TIMESTAMP(3) NOT NULL,
+      "isActive" BOOLEAN NOT NULL DEFAULT true,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "RecurringExpenseRule_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "RecurringExpenseRule_groupId_fkey" FOREIGN KEY ("groupId") REFERENCES "Group"("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS "RecurringExpenseRule_groupId_nextDueAt_idx" ON "RecurringExpenseRule"("groupId", "nextDueAt")`,
   ];
 
   for (const sql of statements) {
