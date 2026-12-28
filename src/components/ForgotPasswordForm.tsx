@@ -106,6 +106,23 @@ export function ForgotPasswordForm() {
     }
   }
 
+  async function postJsonWithTimeout(url: string, payload: unknown) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20000);
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      const json = await readJsonSafe(res);
+      return { res, json };
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
   async function handleRequestOtp(e: React.FormEvent) {
     e.preventDefault();
     if (submitLockRef.current) return;
@@ -119,15 +136,13 @@ export function ForgotPasswordForm() {
         ? identifier.trim().toLowerCase()
         : identifier.trim();
       const effectiveChannel = normalizedIdentifier.includes("@") ? channel : "SMS";
-      const res = await fetch("/api/auth/forgot-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const { res, json } = await postJsonWithTimeout(
+        "/api/auth/forgot-password",
+        {
           identifier: normalizedIdentifier,
           channel: effectiveChannel,
-        }),
-      });
-      const json = await readJsonSafe(res);
+        },
+      );
       if (!res.ok) {
         setError(json.error ?? "Unable to send OTP verification code.");
         return;
@@ -148,8 +163,12 @@ export function ForgotPasswordForm() {
         expiresInSeconds: json.expiresInSeconds ?? 300,
         cooldownSeconds: json.cooldownSeconds ?? 60,
       });
-    } catch {
-      setError("Network error. Please try again.");
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") {
+        setError("Request timed out while sending OTP. Please try again.");
+      } else {
+        setError("Network error. Please try again.");
+      }
     } finally {
       submitLockRef.current = false;
       setSubmitting(false);
@@ -157,12 +176,19 @@ export function ForgotPasswordForm() {
   }
 
   async function handleVerifyOtp(challengeId: string, otp: string) {
-    const res = await fetch("/api/auth/forgot-password/verify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ challengeId, otp }),
-    });
-    const json = await readJsonSafe(res);
+    let res: Response;
+    let json: Awaited<ReturnType<typeof readJsonSafe>>;
+    try {
+      ({ res, json } = await postJsonWithTimeout(
+        "/api/auth/forgot-password/verify",
+        { challengeId, otp },
+      ));
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") {
+        throw new Error("Verification request timed out. Please try again.");
+      }
+      throw new Error("Network error verifying OTP. Please try again.");
+    }
     if (!res.ok || !json.resetToken) {
       throw new Error(json.error ?? "OTP verification failed.");
     }
@@ -187,36 +213,34 @@ export function ForgotPasswordForm() {
 
     submitLockRef.current = true;
     setSubmitting(true);
-    let succeeded = false;
     try {
-      const res = await fetch("/api/auth/reset-password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const { res, json } = await postJsonWithTimeout(
+        "/api/auth/reset-password",
+        {
           token: resetToken,
           password,
           confirmPassword,
-        }),
-      });
-      const json = await readJsonSafe(res);
+        },
+      );
       if (!res.ok) {
         setError(json.error ?? "Could not reset password.");
         return;
       }
 
-      succeeded = true;
       setResetToken(null);
       setPassword("");
       setConfirmPassword("");
       setDone(true);
       router.push("/login?reset=1");
-    } catch {
-      setError("Network error. Please try again.");
-    } finally {
-      if (!succeeded) {
-        submitLockRef.current = false;
-        setSubmitting(false);
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") {
+        setError("Password reset request timed out. Please try again.");
+      } else {
+        setError("Network error. Please try again.");
       }
+    } finally {
+      submitLockRef.current = false;
+      setSubmitting(false);
     }
   }
 

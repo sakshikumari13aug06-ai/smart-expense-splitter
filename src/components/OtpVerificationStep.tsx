@@ -79,11 +79,14 @@ export function OtpVerificationStep({
     setInfo(null);
     setResending(true);
 
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20000);
     try {
       const res = await fetch("/api/auth/otp/resend", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ challengeId: activeChallengeId }),
+        signal: controller.signal,
       });
       const raw = await res.text();
       let json: {
@@ -123,9 +126,14 @@ export function OtpVerificationStep({
         expiresInSeconds: nextExp,
         cooldownSeconds: nextCd,
       });
-    } catch {
-      setError("Network error resending verification code.");
+    } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") {
+        setError("Resend request timed out. Please try again.");
+      } else {
+        setError("Network error resending verification code.");
+      }
     } finally {
+      window.clearTimeout(timer);
       setResending(false);
     }
   }

@@ -3,13 +3,18 @@ import { hashPassword } from "@/lib/auth";
 import { withPostgresAuthSchemaSync } from "@/lib/db-compat";
 import { handleApiError, parseJsonBody } from "@/lib/http";
 import { prisma } from "@/lib/prisma";
-import { parseAndVerifySignedResetToken } from "@/lib/reset-token";
+import {
+  getResetSigningSecret,
+  parseAndVerifySignedResetToken,
+} from "@/lib/reset-token";
 import { resetPasswordSchema } from "@/lib/validation";
 
 export async function POST(request: Request) {
   try {
     const body = await parseJsonBody(request);
     const data = resetPasswordSchema.parse(body);
+    // Validate signing configuration upfront so missing env errors surface explicitly.
+    getResetSigningSecret();
 
     const parsedToken = parseAndVerifySignedResetToken(data.token);
     if (!parsedToken) {
