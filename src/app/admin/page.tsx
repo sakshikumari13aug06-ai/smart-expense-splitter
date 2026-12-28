@@ -12,8 +12,10 @@ async function AdminContent() {
     return (
       <>
         <Navbar user={null} />
-        <main className="bg-fintech-mesh flex flex-1 items-center justify-center px-4 py-12">
-          <AdminLoginCard />
+        <main className="bg-fintech-mesh flex flex-1 flex-col items-center px-4 py-8 sm:py-12">
+          <div className="my-auto flex w-full justify-center">
+            <AdminLoginCard />
+          </div>
         </main>
       </>
     );
@@ -23,8 +25,10 @@ async function AdminContent() {
     return (
       <>
         <Navbar user={user} />
-        <main className="bg-fintech-mesh flex flex-1 items-center justify-center px-4 py-12">
-          <AdminLoginCard signedInNonAdminEmail={user.email} />
+        <main className="bg-fintech-mesh flex flex-1 flex-col items-center px-4 py-8 sm:py-12">
+          <div className="my-auto flex w-full justify-center">
+            <AdminLoginCard signedInNonAdminEmail={user.email} />
+          </div>
         </main>
       </>
     );

@@ -445,9 +445,9 @@ describe("Backend OTP security lifecycle", () => {
     delete process.env.SMTP_FROM;
     delete process.env.SMTP_PORT;
     delete process.env.SMTP_SECURE;
-    process.env.SMTP_HOST = "smtp.gmail.com";
-    process.env.SMTP_USER = "sender.test@gmail.com";
-    process.env.SMTP_PASS = "abcd efgh ijkl mnop";
+    process.env.SMTP_HOST = '"smtp.gmail.com"';
+    process.env.SMTP_USER = '"sender.test@gmail.com"';
+    process.env.SMTP_PASS = '"abcd efgh ijkl mnop"';
 
     const sendMailSpy = vi
       .fn()

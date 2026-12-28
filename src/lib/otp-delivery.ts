@@ -30,24 +30,36 @@ export interface SendOtpPayload {
   expiresInMinutes: number;
 }
 
+function cleanEnvValue(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 export function getOtpChannelAvailability(): {
   emailConfigured: boolean;
   smsConfigured: boolean;
 } {
   const hasResend = Boolean(
-    process.env.RESEND_API_KEY?.trim() &&
-      (process.env.RESEND_FROM_EMAIL?.trim() || process.env.EMAIL_FROM?.trim()),
+    cleanEnvValue(process.env.RESEND_API_KEY) &&
+      (cleanEnvValue(process.env.RESEND_FROM_EMAIL) ||
+        cleanEnvValue(process.env.EMAIL_FROM)),
   );
   const hasSmtp = Boolean(
-    process.env.SMTP_HOST?.trim() &&
-      process.env.SMTP_USER?.trim() &&
-      process.env.SMTP_PASS?.trim(),
+    cleanEnvValue(process.env.SMTP_HOST) &&
+      cleanEnvValue(process.env.SMTP_USER) &&
+      cleanEnvValue(process.env.SMTP_PASS),
   );
   const hasTwilio = Boolean(
-    process.env.TWILIO_ACCOUNT_SID?.trim() &&
-      process.env.TWILIO_AUTH_TOKEN?.trim() &&
-      (process.env.TWILIO_FROM_NUMBER?.trim() ||
-        process.env.TWILIO_MESSAGING_SERVICE_SID?.trim()),
+    cleanEnvValue(process.env.TWILIO_ACCOUNT_SID) &&
+      cleanEnvValue(process.env.TWILIO_AUTH_TOKEN) &&
+      (cleanEnvValue(process.env.TWILIO_FROM_NUMBER) ||
+        cleanEnvValue(process.env.TWILIO_MESSAGING_SERVICE_SID)),
   );
 
   return {
@@ -91,8 +103,10 @@ function buildEmailHtml(
 }
 
 async function sendEmailViaResend(payload: SendOtpPayload): Promise<void> {
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.RESEND_FROM_EMAIL || process.env.EMAIL_FROM;
+  const apiKey = cleanEnvValue(process.env.RESEND_API_KEY);
+  const from =
+    cleanEnvValue(process.env.RESEND_FROM_EMAIL) ||
+    cleanEnvValue(process.env.EMAIL_FROM);
   if (!apiKey || !from) {
     throw new OtpConfigError(
       "Resend email credentials are missing. Configure RESEND_API_KEY and RESEND_FROM_EMAIL.",
@@ -127,13 +141,13 @@ async function sendEmailViaResend(payload: SendOtpPayload): Promise<void> {
 }
 
 async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
-  const host = (process.env.SMTP_HOST || "").trim();
-  const user = (process.env.SMTP_USER || "").trim();
-  const rawPass = (process.env.SMTP_PASS || "").trim();
+  const host = cleanEnvValue(process.env.SMTP_HOST);
+  const user = cleanEnvValue(process.env.SMTP_USER);
+  const rawPass = cleanEnvValue(process.env.SMTP_PASS);
   const isGmail = host.toLowerCase().includes("gmail");
   const pass = isGmail ? rawPass.replace(/\s+/g, "") : rawPass;
 
-  const rawPort = (process.env.SMTP_PORT || "").trim();
+  const rawPort = cleanEnvValue(process.env.SMTP_PORT);
   const defaultPort = isGmail ? 465 : 587;
   const port = rawPort ? Number.parseInt(rawPort, 10) : defaultPort;
 
@@ -148,13 +162,13 @@ async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
     );
   }
 
-  const secureFlag = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const secureFlag = cleanEnvValue(process.env.SMTP_SECURE).toLowerCase();
   const secure =
     port === 465 || (secureFlag !== "false" && secureFlag === "true");
 
   const from =
-    process.env.SMTP_FROM?.trim() ||
-    process.env.EMAIL_FROM?.trim() ||
+    cleanEnvValue(process.env.SMTP_FROM) ||
+    cleanEnvValue(process.env.EMAIL_FROM) ||
     `SettleFlow <${user}>`;
 
   const transporter = nodemailer.createTransport({
@@ -182,7 +196,7 @@ async function sendEmailViaSmtp(payload: SendOtpPayload): Promise<void> {
     const code = smtpErr?.code;
     if (code === "EAUTH" || smtpErr?.responseCode === 535) {
       throw new OtpDeliveryError(
-        "Gmail SMTP rejected the sender credentials (535 EAUTH). Verify SMTP_USER matches the Gmail account that owns your Google App Password (SMTP_PASS).",
+        "Gmail rejected SMTP login (535 EAUTH). Make sure SMTP_USER matches the exact Gmail account and SMTP_PASS is a newly generated 16-character Google App Password (not your regular Gmail password).",
       );
     }
     throw new OtpDeliveryError(
@@ -242,16 +256,17 @@ async function sendSmsViaTwilio(payload: SendOtpPayload): Promise<void> {
 export async function deliverOtp(payload: SendOtpPayload): Promise<void> {
   if (payload.channel === "EMAIL") {
     if (
-      process.env.RESEND_API_KEY?.trim() &&
-      (process.env.RESEND_FROM_EMAIL?.trim() || process.env.EMAIL_FROM?.trim())
+      cleanEnvValue(process.env.RESEND_API_KEY) &&
+      (cleanEnvValue(process.env.RESEND_FROM_EMAIL) ||
+        cleanEnvValue(process.env.EMAIL_FROM))
     ) {
       await sendEmailViaResend(payload);
       return;
     }
     if (
-      process.env.SMTP_HOST?.trim() &&
-      process.env.SMTP_USER?.trim() &&
-      process.env.SMTP_PASS?.trim()
+      cleanEnvValue(process.env.SMTP_HOST) &&
+      cleanEnvValue(process.env.SMTP_USER) &&
+      cleanEnvValue(process.env.SMTP_PASS)
     ) {
       await sendEmailViaSmtp(payload);
       return;
